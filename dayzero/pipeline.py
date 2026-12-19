@@ -6,6 +6,7 @@ from contextlib import closing
 from decimal import Decimal
 from time import perf_counter_ns
 
+from dayzero.db.payments import PaymentHistory
 from dayzero.db.store import initialize, snapshot
 from dayzero.graph.context_graph import explain
 from dayzero.guard.audit_chain import verify_chain, verify_commitments
@@ -14,11 +15,12 @@ from dayzero.providers.router import Router
 from dayzero.skills.explainer_verifier import explain as explain_exception
 from dayzero.skills.ic_close import reconcile
 from dayzero.skills.intake_quarantine import process_batch
+from dayzero.skills.ledgers import verify_ledgers
 from dayzero.skills.match_allocator import propose
 from dayzero.skills.screening import screen
 
 
-def run(data, output, *, document_root=None, router=None, ai_documents=False):
+def run(data, output, *, document_root=None, router=None, ai_documents=False, payment_history=None):
     router = router or Router()
     start = perf_counter_ns()
     latencies, decisions = [], []
@@ -67,7 +69,7 @@ def run(data, output, *, document_root=None, router=None, ai_documents=False):
         log("initialize", start, orders=len(data.orders), receipts=len(data.receipts))
         summaries = process_batch(db, data, document_root, log, router, ai_documents=ai_documents)
         (output / "intake.json").write_text(json.dumps(summaries, indent=2) + "\n")
-        guard = PaymentGuard(db)
+        guard = PaymentGuard(db, PaymentHistory(db, payment_history) if payment_history else None)
         for inv in data.invoices:
             before = perf_counter_ns()
             s = snapshot(db, inv.invoice_id)
@@ -147,7 +149,10 @@ def run(data, output, *, document_root=None, router=None, ai_documents=False):
             + "\n"
         )
         before = perf_counter_ns()
-        close = reconcile(data.entities, data.postings, data.adjustments, data.as_of)
+        close = reconcile(
+            data.entities, data.postings, data.adjustments, data.as_of, data.ic_register
+        )
+        close["ledgers"] = verify_ledgers(data, close)
         log(
             "ic_close",
             before,

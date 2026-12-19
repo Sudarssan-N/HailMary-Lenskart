@@ -60,7 +60,10 @@ def generate_phase1(seed=42):
     invoices = []
     registrations = []
     vendors = list(base.vendors)
-    receipts = list(base.receipts)
+    receipts = [
+        r.model_copy(update={"accepted_on": date(2026, 12, 2) if not r.pending else None})
+        for r in base.receipts
+    ]
     expected = list(labels.invoices)
     history = []
     employees = []
@@ -213,6 +216,7 @@ def generate_phase1(seed=42):
         receipts=receipts,
         invoices=invoices,
         postings=base.postings,
+        ic_register=base.ic_register.model_copy(update={"as_of": date(2026, 12, 19)}),
         registrations=registrations,
         employees=employees,
         as_of=date(2026, 12, 19),

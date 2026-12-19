@@ -2,7 +2,7 @@
 
 This local pipeline follows the synthetic July–December 2026 pack from ERP sale through payment, returns, settlement and bank evidence. It processes the ZIP directly using Python 3.11 and DuckDB. It does not call AWS or GCP, launch a server, or install into the main project's environment.
 
-For the integrated app, run `./run.sh --serve` in the repository root and open [Day Zero](http://127.0.0.1:8794/). The app builds or reuses a digest-specific snapshot alongside the procurement ledger.
+For the integrated app, run `./run.sh --serve` in the repository root and open [Day Zero](http://127.0.0.1:8794/). Choose **Import ZIP** for the complete sales pack. The app builds or reuses digest-specific views alongside the procurement ledger.
 
 ## Inspect the pipeline offline
 
@@ -16,6 +16,12 @@ uv run --no-project --python 3.11 --with duckdb==2.0.1 python -B order_close/ver
 ```
 
 The verification script checks the supplied snapshot. It takes an optional directory argument for a replay. The pipeline checks coverage and conservation before publishing. Each output summary includes the ZIP SHA-256 and checks passed. The raw working database is temporary.
+
+## Evidence dates
+
+The top-level results use the 31 January 2027 snapshot. The `2027-01-01/` directory contains a second DuckDB database, daily totals, summary and draft accruals. The [cutoff rules](cutoff.sql) filter source records before rebuilding all reconciliation stages. Gateway settlement dates are checked after normalization. Dates use Asia/Kolkata for the historical view. The pack lacks universal arrival timestamps.
+
+[Draft accruals](accruals.sql) require an entire settlement batch whose only gap is bank evidence. Source legs must add to the expected net. Positive and negative amounts use opposite clearing entries. Drafts have no effect on bank totals or order status. Incomplete and short-paid batches stay open for investigation.
 
 ## Orders to inspect
 
@@ -40,6 +46,7 @@ All paths below are relative to `output/order-close/`. All monetary fields use i
 | `legs.csv` | One row per payment, refund, courier, cash or insurer leg. Look up by oid. Batch keys are opaque and may include a vertical bar |
 | `settlements.csv` | One row per batch. Sum bank_net and difference only here, once per batch |
 | `costs_monthly.csv` | Independent month, product and facility comparison of barcode and summary costs |
+| `accruals.csv` | One unposted draft per eligible settlement batch with debit, credit, amount and source evidence |
 | `manifest.csv` | Source paths, record counts and ZIP CRCs |
 | `close.duckdb` | Read-only lookup database. Includes source lines, gateway rules applied, refunds, wallet checks, insurance terms, statements and movements |
 

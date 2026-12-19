@@ -1,6 +1,8 @@
-"""Loopback-only review server. Uploads never enter a batch or become payable."""
+"""Loopback review API. Hosted traffic comes through the authenticated TLS proxy."""
 
 import json
+import os
+import secrets
 import sqlite3
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -9,6 +11,7 @@ from urllib.parse import unquote
 
 from pydantic import ValidationError
 
+from dayzero.archive import MAX_ARCHIVE, Imports, storage
 from dayzero.finance import Drill, Finance, Review
 from dayzero.guide import Guide, Question
 from dayzero.providers.router import Router
@@ -17,11 +20,15 @@ from dayzero.skills.intake_quarantine import MAX_BYTES
 from dayzero.uploads import read_bill
 
 
-def review_server(port, output, invoices, router, orders=None):
+def review_server(port, output, invoices, router, orders=None, *, home=None):
     # Serialize PyMuPDF and provider budget updates. Only summaries live for this session.
     lock = Lock()
     finance = Finance(output) if (output / "audit.json").exists() else None
-    order_finance = Finance(orders.path.parent, orders) if orders else None
+    imports = Imports(home or output.parent, orders)
+    public = os.environ.get("DAYZERO_ORIGIN")
+    proxy_token = os.environ.get("DAYZERO_PROXY_TOKEN")
+    if public and (not public.startswith("https://") or not proxy_token or len(proxy_token) < 32):
+        raise ValueError("Hosted mode requires an HTTPS origin and a proxy secret")
     uploads = []
     cloud = router.textract is not None
     spent = router.spent
@@ -64,14 +71,43 @@ def review_server(port, output, invoices, router, orders=None):
             self.end_headers()
             self.wfile.write(raw)
 
-        def local(self):
-            return self.headers.get("Host") == f"127.0.0.1:{self.server.server_port}"
+        def authorize(self):
+            self.identity = None
+            self.origin = public or f"http://127.0.0.1:{self.server.server_port}"
+            if self.headers.get_all("Host") != [self.origin.split("//", 1)[1]]:
+                return False
+            if public:
+                token = self.headers.get("X-Dayzero-Proxy", "")
+                if not token.isascii() or not secrets.compare_digest(token, proxy_token):
+                    return False
+                self.identity = self.headers.get("X-Dayzero-User")
+                if self.identity not in {"reviewer", "controller"}:
+                    return False
+            return True
+
+        def sales(self):
+            book = imports.book
+            selected = self.headers.get("X-Cutoff", "")
+            orders, ledger = book.views.get(selected, (None, None))
+            if self.path.startswith("/api/orders"):
+                expected = self.headers.get("X-Archive")
+                if (selected and not orders) or (
+                    expected and (not orders or expected != orders.summary["archive_sha256"])
+                ):
+                    raise ValueError("The sales source changed. Reload the page.")
+            return orders, ledger, list(book.views)
 
         def do_GET(self):
-            if not self.local():
+            if not self.authorize():
                 return self.reply(403, {})
             if self.path == "/":
-                return self.reply(200, current_review(output, unified=orders is not None))
+                return self.reply(200, current_review(output, unified=bool(imports.book.views)))
+            if self.path == "/api/archive":
+                return self.reply(200, imports.status)
+            try:
+                orders, order_finance, views = self.sales()
+            except ValueError as exc:
+                return self.reply(409, {"error": str(exc)})
             ledger = {"/api/finance": finance, "/api/orders/finance": order_finance}.get(self.path)
             if ledger:
                 with lock:
@@ -80,13 +116,16 @@ def review_server(port, output, invoices, router, orders=None):
                     200,
                     {
                         **ledger.state(),
+                        "identity": self.identity,
                         "orders": orders is not None,
                         "activity": activity,
                         "guide": guide is not None,
                     },
                 )
             if self.path == "/api/orders/summary" and orders:
-                return self.reply(200, {"summary": orders.summary, "daily": orders.daily})
+                return self.reply(
+                    200, {"summary": orders.summary, "daily": orders.daily, "views": views}
+                )
             path, _, query = self.path.partition("?")
             if path == "/api/orders" and orders:
                 try:
@@ -100,18 +139,70 @@ def review_server(port, output, invoices, router, orders=None):
                 return self.reply(200, result)
             if self.path == "/api/uploads":
                 return self.reply(
-                    200, {"uploads": uploads.copy(), "aws": cloud, "guide": guide is not None}
+                    200,
+                    {
+                        "uploads": uploads.copy(),
+                        "aws": cloud,
+                        "guide": guide is not None,
+                        "identity": self.identity,
+                    },
                 )
             self.reply(404, {})
 
         def do_POST(self):
             nonlocal spent, questions, upload_attempts, upload_tokens, upload_cost, upload_reserved
-            if not self.local() or self.headers.get("Origin") != "http://" + self.headers["Host"]:
-                return self.reply(403, {"error": "Use the local review page."})
+            if not self.authorize() or self.headers.get_all("Origin") != [self.origin]:
+                return self.reply(403, {"error": "Use the authenticated review page."})
             try:
                 size = int(self.headers.get("Content-Length", "0"))
             except ValueError:
                 size = 0
+            if self.path == "/api/archive":
+                if self.identity == "controller":
+                    return self.reply(403, {"error": "Use the reviewer account to import data."})
+                if self.headers.get("Content-Type") not in {
+                    "application/zip",
+                    "application/octet-stream",
+                }:
+                    return self.reply(415, {"error": "Upload one ZIP archive."})
+                if self.headers.get("Transfer-Encoding") or not 0 < size <= MAX_ARCHIVE:
+                    return self.reply(413, {"error": "Choose a non-empty ZIP up to 256 MiB."})
+                name = unquote(self.headers.get("X-Filename", ""))
+                if (
+                    not name.lower().endswith(".zip")
+                    or not name.isprintable()
+                    or len(name) > 180
+                    or "/" in name
+                    or "\\" in name
+                ):
+                    return self.reply(400, {"error": "Choose a ZIP file."})
+                try:
+                    self.connection.settimeout(120)
+                    if "X-Part" in self.headers:
+                        try:
+                            index = int(self.headers["X-Part"])
+                            total = int(self.headers.get("X-Archive-Size", ""))
+                        except ValueError:
+                            return self.reply(400, {"error": "Invalid archive size or part."})
+                        state = imports.receive_part(
+                            self.rfile,
+                            size,
+                            name,
+                            self.headers.get("X-Archive-SHA256", ""),
+                            index,
+                            total,
+                        )
+                        return self.reply(202, state)
+                    imports.receive(self.rfile, size, name)
+                except ValueError as exc:
+                    return self.reply(409, {"error": str(exc)})
+                except OSError:
+                    return self.reply(503, {"error": "Upload interrupted. Retry the ZIP."})
+                return self.reply(202, imports.status)
+            try:
+                orders, order_finance, _ = self.sales()
+            except ValueError as exc:
+                return self.reply(409, {"error": str(exc)})
             model = {
                 "/api/reviews": Review if finance else None,
                 "/api/orders/reviews": Review if order_finance else None,
@@ -129,6 +220,15 @@ def review_server(port, output, invoices, router, orders=None):
                     if len(raw) != size:
                         return self.reply(400, {"error": "Incomplete request."})
                     request = model.model_validate_json(raw)
+                    if self.identity and model is Review:
+                        if (request.action == "sign") != (self.identity == "controller"):
+                            return self.reply(
+                                403,
+                                {
+                                    "error": "Only the independent controller can sign. Use the reviewer account for dispositions."
+                                },
+                            )
+                        request = request.model_copy(update={"reviewer": self.identity})
                     with lock:
                         if model is Question:
                             if request.workspace == "orders" and not orders:
@@ -154,7 +254,7 @@ def review_server(port, output, invoices, router, orders=None):
                 self.path != "/api/uploads"
                 or self.headers.get("Content-Type") != "application/octet-stream"
             ):
-                return self.reply(403, {"error": "Use the local review page."})
+                return self.reply(403, {"error": "Use the authenticated review page."})
             if self.headers.get("Transfer-Encoding") or not 0 < size <= MAX_BYTES:
                 return self.reply(413, {"error": "Choose a non-empty bill up to 8 MiB."})
             name = unquote(self.headers.get("X-Filename", ""))[:180]
@@ -201,7 +301,7 @@ def review_server(port, output, invoices, router, orders=None):
 
 
 def serve(port, output, invoices, router, orders=None):
-    with review_server(port, output, invoices, router, orders) as server:
+    with review_server(port, output, invoices, router, orders, home=storage()) as server:
         print(
             f"Day Zero close at http://127.0.0.1:{server.server_port}/  (Ctrl+C to stop)",
             flush=True,

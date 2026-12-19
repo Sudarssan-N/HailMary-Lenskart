@@ -3,13 +3,16 @@ const get = (id) => document.getElementById('sales-' + id) || document.getElemen
 const root = get('workspace');
 const title = (value) =>
   value ? value[0].toUpperCase() + value.slice(1).toLowerCase().replaceAll('_', ' ') : '—';
-const pct = (n, d) => (d ? ((100 * n) / d).toFixed(1) + '%' : '—');
+const pct = (n, d) => (d ? ((100 * n) / d).toFixed(2) + '%' : '—');
 const total = (rows, key) => rows.reduce((n, row) => n + (row[key] || 0), 0);
 const monthName = (month) =>
   new Date(month + '-01T00:00:00').toLocaleString('en-GB', { month: 'short', year: 'numeric' });
 const resultLabels = {
   BANK_DIFFERENCE: 'Bank difference',
   BANK_MISSING: 'Bank entry missing',
+  UNALLOCATED_BANK: 'Unallocated bank entry',
+  AMBIGUOUS_BANK: 'Multiple bank entries',
+  BATCH_INCOMPLETE: 'Incomplete batch',
   MATCHED: 'Matched',
   NET_ZERO: 'Net zero',
 };
@@ -346,6 +349,8 @@ function source() {
   pair(box, 'Sales invoices', fmt(total(summary.owners, 'invoices')));
   pair(box, 'Store master', fmt(stores.size) + ' locations');
   pair(box, 'Evidence through', date(summary.snapshot));
+  if (summary.snapshot === '2027-01-01')
+    note(box, 'Historical replay', 'This view uses source event dates and cash export timestamps. Actual file arrival times are unavailable for most feeds. The file counts below describe the full archive.');
   note(
     box,
     'How the records connect',
@@ -396,7 +401,9 @@ function reviewStrip() {
       },
       'orders/reviews',
     );
-  if (!finance.signed)
+  if (!finance.signed && finance.identity === 'reviewer')
+    add(strip, 'small', 'Controller signs after review');
+  else if (!finance.signed)
     button(
       strip,
       'Sign off list',
@@ -422,9 +429,12 @@ function reviewControls(box, id, codes = []) {
     add(box, 'p', 'Signing locks the whole exception list. Escalations remain open for follow-up.');
   }
   if (finance.signed) return add(box, 'p', 'List locked by ' + finance.signed.reviewer);
+  if (id && finance.identity === 'controller')
+    return add(box, 'p', 'The reviewer records dispositions. The controller signs the complete list.');
   const line = add(box, 'div', '', 'group controls');
   const name = field(line, 'Reviewer name', 'Reviewer name');
-  name.value = reviewer;
+  name.value = finance.identity || reviewer;
+  name.readOnly = !!finance.identity;
   name.maxLength = 60;
   const feedback = add(box, 'p', '', 'error');
   async function submit(action, fields = {}) {
@@ -490,13 +500,21 @@ function renderOrder(body, o) {
 }
 function renderBatch(body, b) {
   const tr = add(body, 'tr', '');
-  tr.onclick = () => go('orders', { batch: b.batch, from: params.from });
+  tr.onclick = () => {
+    if (b.orders) return go('orders', { batch: b.batch, from: params.from });
+    const box = modal('Unallocated bank entry');
+    pair(box, 'Bank reference', b.batch);
+    pair(box, 'Bank date', date(b.bank_date));
+    pair(box, 'Net credit', amount(b.bank_net));
+    add(box, 'p', 'No corresponding settlement report is available at this cutoff. Keep this amount unallocated.');
+    add(box, 'small', b.bank_sources);
+  };
   const cell = add(tr, 'td', '');
   button(cell, b.batch, null).title = b.batch;
-  add(cell, 'small', storeName(b.provider));
+  add(cell, 'small', storeName(b.provider) || 'No linked settlement');
   cells(
     tr,
-    fmt(b.orders),
+    fmt(b.orders || 0),
     amount(b.expected_net),
     amount(b.bank_net),
     amount(b.difference),
@@ -530,6 +548,30 @@ async function queue(ticket) {
   const banking = route === 'settlements',
     review = route === 'finance';
   if (banking) settlementSummary();
+  if (banking && params.accrual === 'draft') {
+    const draft = add(root, 'section', '', 'card cases');
+    const copy = add(draft, 'div', '');
+    add(copy, 'h2', 'Draft accruals · ' + amount(summary.accruals.net) + ' net awaiting bank evidence');
+    add(copy, 'p', 'Each row is one fully supported net settlement. Open a batch for its orders and proposed entry. No amounts have been posted.');
+    const actions = add(draft, 'div', '', 'group');
+    const download = button(actions, 'Download all drafts', async () => {
+      download.disabled = true;
+      try {
+        const journal = await api('orders?view=drafts');
+        const file = new Blob([JSON.stringify(journal, null, 2)], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(file);
+        a.download = 'draft-accruals-' + journal.as_of + '.json';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      } catch (error) {
+        add(copy, 'p', error.message, 'error');
+      } finally {
+        download.disabled = false;
+      }
+    }, 'outline');
+    button(actions, 'All settlements', () => go('settlements'), 'outline');
+  }
 
   if (review && (params.store || params.channel)) {
     button(root, 'All finance exceptions', () => go('finance'), 'link', 'clipboard-list');
@@ -555,10 +597,14 @@ async function queue(ticket) {
           ' at bank · ' +
           amount(batch.difference) +
           ' difference across ' +
-          fmt(batch.orders) +
+          fmt(batch.orders || 0) +
           ' orders',
       );
       add(info, 'small', batch.bank_sources || 'No bank entry');
+      if (batch.debit_account) {
+        add(info, 'p', 'Draft only · Debit ' + title(batch.debit_account) + ' / Credit ' +
+          title(batch.credit_account) + ' · ' + amount(Math.abs(batch.expected_net)));
+      }
       button(
         card,
         'Provider batches',
@@ -579,7 +625,7 @@ async function queue(ticket) {
       'Provider',
       {
         '': 'All providers',
-        ...Object.fromEntries(summary.providers.map((p) => [p.provider, storeName(p.provider)])),
+        ...Object.fromEntries(summary.providers.filter((p) => p.provider).map((p) => [p.provider, storeName(p.provider)])),
       },
       'provider',
     );
@@ -896,12 +942,38 @@ async function render(scroll = true) {
     if (ticket === version) note(root, 'Could not load records', e.message, 'HOLD');
   }
 }
+function renderCutoff(views) {
+  const bar = get('cutoffBar');
+  if (!views || views.length < 2) return;
+  const first = summary.snapshot === '2027-01-01';
+  const line = add(bar, 'div', '', 'cutoffSwitch');
+  add(line, 'strong', 'Sales evidence');
+  for (const [value, text] of [['2027-01-01', 'Day one · 1 Jan'], ['', 'Snapshot · 31 Jan']]) {
+    const b = button(line, text, () => changeCutoff(value));
+    b.setAttribute('aria-pressed', String(Boolean(value) === first));
+    if (Boolean(value) === first) b.disabled = true;
+  }
+  const copy = add(bar, 'div', '', 'cutoffCopy');
+  if (first) {
+    const q = summary.quarter;
+    add(copy, 'b', 'Oct–Dec · ' + fmt(q.closed) + ' of ' + fmt(q.orders) + ' closed');
+    add(copy, 'small', 'Uses dated events and available export dates. Later evidence is excluded.');
+    button(bar, fmt(summary.accruals.batches) + ' draft accruals',
+      () => go('settlements', { accrual: 'draft' }), 'outline', 'arrow-right');
+  } else {
+    const q = summary.quarter;
+    add(copy, 'b', 'Oct–Dec · ' + fmt(q.closed) + ' of ' + fmt(q.orders) + ' closed');
+    add(copy, 'small', 'Select Day one to see what the dated records supported on 1 January 2027.');
+  }
+}
 async function start() {
   const snapshot = await api('orders/summary');
   summary = snapshot.summary;
   daily = snapshot.daily;
   stores = new Map(summary.stores.map((s) => [s.store, s]));
-  batchHead = summary.archive_sha256;
+  salesDigest = summary.archive_sha256;
+  batchHead = summary.review_head || salesDigest;
+  renderCutoff(snapshot.views);
   finance = await api('orders/finance');
   orderData = snapshot;
   if (finance.head !== batchHead) throw Error('The sales snapshot changed. Reload this page.');

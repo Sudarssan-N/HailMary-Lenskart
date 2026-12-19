@@ -4,7 +4,18 @@ import random
 from decimal import Decimal
 
 from dayzero.gstin import check_digit
-from dayzero.models import Dataset, Invoice, Order, Pair, Payment, Posting, Receipt, Vendor
+from dayzero.models import (
+    ControlBalance,
+    Dataset,
+    Invoice,
+    Order,
+    Pair,
+    Payment,
+    Posting,
+    Receipt,
+    Register,
+    Vendor,
+)
 from evals.scorer import Expected, Truth
 
 PASS = "ALL_CHECKS_PASSED"
@@ -26,6 +37,21 @@ CASES = [
     "BANK_CHANGE_EMAIL",
     "GSTIN_INACTIVE_OR_UNREGISTERED",
 ]
+
+
+def control_register(entities, transactions, as_of=None):
+    """Simulate the controller's gross control totals from agreed trades, before journal edits."""
+    return Register(
+        as_of=as_of,
+        transactions=transactions,
+        balances={
+            e: ControlBalance(
+                receivable=sum(p.amount_paise for p in transactions if p.seller == e),
+                payable=sum(p.amount_paise for p in transactions if p.buyer == e),
+            )
+            for e in entities
+        },
+    )
 
 
 def generate(seed=42):
@@ -199,4 +225,5 @@ def generate(seed=42):
         receipts=receipts,
         invoices=invoices,
         postings=postings,
+        ic_register=control_register(entities, pairs),
     ), Truth(invoices=labels, pairs=pairs)

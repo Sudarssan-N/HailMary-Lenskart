@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -12,8 +13,11 @@ from ingest import ingest
 
 HERE = Path(__file__).resolve().parent
 DEFAULT = HERE.parent / "output" / "order-close"
-STAGES = ("base", "gateways", "routes", "bank", "controls", "close")
+STAGES = ("base", "gateways", "routes", "bank", "controls", "close", "accruals")
+SNAPSHOT = date(2027, 1, 31)
+DAY_ONE = date(2027, 1, 1)
 TABLES = (
+    "accruals",
     "stores",
     "daily",
     "orders",
@@ -65,37 +69,65 @@ def check(db):
              and sum(due)=(select sum(oms_total) from base)
              and bool_and(orders=closed+pending+exceptions) from daily""",
     }
+    checks["cutoff"] = """select not exists(select 1 from legs where settled>evidence_date())
+        and not exists(select 1 from orders where last_bank_date>evidence_date() or paid_on>evidence_date())
+        and not exists(select 1 from movements where dt>evidence_date())
+        and not exists(select 1 from lines where dt>evidence_date())"""
     for name, sql in checks.items():
         if db.execute(sql).fetchone()[0] is not True:
             raise ValueError(f"Failed reconciliation check: {name}")
     return list(checks)
 
 
-def report(db, archive, target):
+def report(db, archive, target, cutoff):
     checks = check(db)
     with archive.open("rb") as f:
         fingerprint = hashlib.file_digest(f, "sha256").hexdigest()
     summary = {
-        "snapshot": "2027-01-31",
+        "snapshot": cutoff.isoformat(),
+        "accruals": rows(
+            db,
+            """select count(*) batches,coalesce(sum(expected_net),0) net,
+            coalesce(sum(amount_paise),0) gross from accruals""",
+        )[0],
+        "quarter": rows(
+            db,
+            """select count(*) orders,count(*) filter(status='CLOSED') closed,
+            count(*) filter(status='PENDING') pending,count(*) filter(status='EXCEPTION') exceptions
+            from orders where business_date>=date '2026-10-01'""",
+        )[0],
         "currency": "INR",
         "amount_unit": "paise",
         "archive_sha256": fingerprint,
         "archive": archive.name,
-        "owners": rows(db, """select company,legal_owner,count(distinct oid) orders,
-            count(distinct invoice_no) invoices from lines where remark='Sale' group by all"""),
-        "stores": rows(db, """select s.*,count(o.order_id) orders,
+        "owners": rows(
+            db,
+            """select company,legal_owner,count(distinct oid) orders,
+            count(distinct invoice_no) invoices from lines where remark='Sale' group by all""",
+        ),
+        "stores": rows(
+            db,
+            """select s.*,count(o.order_id) orders,
             count(*) filter(status='CLOSED') closed,count(*) filter(status='PENDING') pending,
             count(*) filter(status='EXCEPTION') exceptions,sum(due) due,sum(gross) gross,
             sum(matched_batch_net) matched_batch_net
-            from stores s left join orders o using(store) group by all order by s.store"""),
-        "providers": rows(db, """select provider,count(*) batches,
+            from stores s left join orders o using(store) group by all order by s.store""",
+        ),
+        "providers": rows(
+            db,
+            """select provider,count(*) batches,
             count(*) filter(result='MATCHED') matched,
             count(*) filter(result='BANK_MISSING') missing,
             count(*) filter(result='BANK_DIFFERENCE') differences,
             sum(bank_net) bank_net,sum(difference) difference from settlements
-            group by provider order by bank_net desc"""),
-        "feeds": rows(db, """select feed,count(*) files,sum(records) records
-            from read_csv_auto(?) group by feed order by 1""", [str(target / "manifest.csv")]),
+            group by provider order by bank_net desc""",
+        ),
+        "feeds": rows(
+            db,
+            """select feed,count(*) files,sum(records) records
+            from read_csv_auto(?) group by feed order by 1""",
+            [str((target if cutoff == SNAPSHOT else target.parent) / "manifest.csv")],
+        ),
         "checks_passed": checks,
         "totals": rows(
             db,
@@ -129,12 +161,13 @@ def report(db, archive, target):
         "missing_statement_days": [
             str(x[0])
             for x in db.execute("""select dt from days
-          where working and dt>=date '2026-07-01' and dt not in (select dt from bank)
+          where working and dt<=evidence_date() and dt>=date '2026-07-01' and dt not in (select dt from bank)
           order by dt""").fetchall()
         ],
         "repeated_erp_lines": db.execute("select sum(duplicates) from orders").fetchone()[0],
     }
     for name, query in {
+        "accruals": "select * from accruals order by batch",
         "orders": "select * from orders order by order_id",
         "daily": "select * from daily order by business_date",
         "exceptions": "select * from orders where status='EXCEPTION' order by business_date,order_id",
@@ -143,6 +176,8 @@ def report(db, archive, target):
         "legs": "select * from legs order by oid,leg,txn,batch",
         "costs_monthly": "select * from costs_monthly order by period,pid,facility",
     }.items():
+        if cutoff != SNAPSHOT and name != "accruals":
+            continue
         db.execute(f"copy ({query}) to ? (format csv, header)", [str(target / (name + ".csv"))])
     (target / "daily.json").write_text(
         json.dumps(rows(db, "select * from daily order by business_date"), default=str)
@@ -197,10 +232,17 @@ def main():
             str(Path(tmp) / "raw.db"), config={"threads": 2, "memory_limit": "1600MB"}
         ) as db:
             ingest(db, matches[0], target)
-            for stage in STAGES:
-                print(stage, flush=True)
-                db.execute((HERE / (stage + ".sql")).read_text())
-            report(db, matches[0], target)
+            for cutoff in (SNAPSHOT, DAY_ONE):
+                db.execute(f"create or replace macro evidence_date() as (date '{cutoff}')")
+                folder = target
+                if cutoff != SNAPSHOT:
+                    folder = target / cutoff.isoformat()
+                    folder.mkdir()
+                    db.execute((HERE / "cutoff.sql").read_text())
+                for stage in STAGES:
+                    print(cutoff, stage, flush=True)
+                    db.execute((HERE / (stage + ".sql")).read_text())
+                report(db, matches[0], folder, cutoff)
         target.rename(dest)
     print(dest)
 

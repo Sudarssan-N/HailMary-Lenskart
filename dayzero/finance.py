@@ -27,7 +27,14 @@ class Review(Record):
 class Drill(Record):
     head: Text
     invoice_id: Text
-    scenario: Literal["original", "bank_override", "wrong_total"]
+    scenario: Literal[
+        "original",
+        "bank_override",
+        "wrong_total",
+        "future_receipt",
+        "future_registration",
+        "paid_retry",
+    ]
     capture: bool = False
 
 
@@ -41,6 +48,8 @@ class Finance:
         if orders:
             # Store only local acknowledgement events. The published close remains read-only.
             self.head = orders.summary["archive_sha256"]
+            if orders.summary.get("snapshot") == "2027-01-01":
+                self.head += "@2027-01-01"
             with orders.connect() as db:
                 for oid, errors, gaps, store, due in db.execute(
                     "SELECT order_id,errors,gaps,store,due FROM orders WHERE status='EXCEPTION'"

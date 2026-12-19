@@ -373,16 +373,17 @@ function stack(parent, parts) {
 }
 
 async function api(path, body, head = batchHead) {
-  const response = await fetch(
-    '/api/' + path,
-    body
-      ? {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...body, head }),
-        }
-      : {},
-  );
+  const headers = {};
+  if (path.startsWith('orders')) {
+    if (remember(cutoffKey)) headers['X-Cutoff'] = remember(cutoffKey);
+    if (salesDigest) headers['X-Archive'] = salesDigest;
+  }
+  if (body) headers['Content-Type'] = 'application/json';
+  const response = await fetch('/api/' + path, {
+    method: body ? 'POST' : 'GET',
+    headers,
+    body: body ? JSON.stringify({ ...body, head }) : undefined,
+  });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || 'Request failed. Reload the page.');
   return data;
@@ -472,9 +473,9 @@ function feedbackControls(box, state, id, codes, label, submit) {
       add(history, 'small', e.reviewer + ' · ' + e.recorded + ' UTC');
     }
   }
-  if (state.signed) return;
+  if (state.signed || state.identity === 'controller') return;
   const form = add(box, 'div', '', 'feedbackForm');
-  add(form, 'small', 'Select a finding, explain the evidence and enter your reviewer name below.');
+  add(form, 'small', state.identity ? 'Select a finding and explain the evidence.' : 'Select a finding, explain the evidence and enter your reviewer name below.');
   const reason = choice(
     form,
     'Disputed finding',
@@ -528,7 +529,7 @@ function feedbackControls(box, state, id, codes, label, submit) {
   form.hidden = true;
 }
 function confirmGroups(parent, state, include, label, refresh, endpoint = 'reviews') {
-  if (!state?.groups || state.signed) return;
+  if (!state?.groups || state.signed || state.identity === 'controller') return;
   const groups = state.groups
     .map((g) => ({
       ...g,
@@ -561,7 +562,8 @@ function confirmGroups(parent, state, include, label, refresh, endpoint = 'revie
       const preview = add(box, 'div', '', 'groupPreview');
       const line = add(box, 'div', '', 'group controls');
       const name = field(line, 'Reviewer name', 'Reviewer name');
-      name.value = reviewer;
+      name.value = state.identity || reviewer;
+      name.readOnly = !!state.identity;
       name.maxLength = 60;
       const error = add(box, 'p', '', 'error');
       const confirm = button(

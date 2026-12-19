@@ -428,6 +428,6 @@ async function answer(query, plan, target) {
       link(msg, 'Finance review', () => go('finance', { search: d.order.order_id }));
   } catch {
     if (view === 'sales')
-      say('Could not read the snapshot. Check the local connection and try again.');
+      say('Could not read the snapshot. Check the connection and try again.');
   }
 }

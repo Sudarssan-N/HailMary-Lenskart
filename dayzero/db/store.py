@@ -128,6 +128,8 @@ def snapshot(db, invoice_id, *, before_invoice=False):
     inv = Invoice.model_validate_json(body)
     vendor = db.execute("SELECT body FROM vendors WHERE id=?", (inv.vendor_id,)).fetchone()
     v = Vendor.model_validate_json(vendor[0]) if vendor else None
+    as_of, limit, cooling, require_tax = db.execute("SELECT * FROM policy").fetchone()
+    as_of = date.fromisoformat(as_of) if as_of else None
     balances = {}
     receipt = None
     explicit_grn = False
@@ -149,14 +151,20 @@ def snapshot(db, invoice_id, *, before_invoice=False):
                     ("po:" + ref,),
                 ).fetchone()
             )
+        # Keep the original claim for the explicit GRN check, but never lend
+        # its quantity to another claim unless acceptance is evidenced in time.
+        usable = [
+            r
+            for r in receipts
+            if not r.pending and (not as_of or (r.accepted_on and r.accepted_on <= as_of))
+        ]
         balances[ref] = Balance(
             Order.model_validate_json(po[0]),
             Decimal(po[1]),
-            sum((r.accepted for r in receipts), Decimal(0)),
+            sum((r.accepted for r in usable), Decimal(0)),
             not receipts or any(r.pending for r in receipts),
-            min((r.accepted_on for r in receipts if r.accepted and r.accepted_on), default=None),
+            min((r.accepted_on for r in usable if r.accepted and r.accepted_on), default=None),
         )
-    as_of, limit, cooling, require_tax = db.execute("SELECT * FROM policy").fetchone()
     reg = db.execute("SELECT body FROM registrations WHERE invoice_id=?", (invoice_id,)).fetchone()
     prior = [
         Invoice.model_validate_json(r[0])
@@ -176,9 +184,9 @@ def snapshot(db, invoice_id, *, before_invoice=False):
     replay = db.execute("SELECT id FROM history WHERE id=?", (invoice_id,)).fetchone()
     if inv.irn and not replay:
         replay = db.execute(
-            """SELECT id FROM history WHERE json_extract(body,'$.irn')=?
+            """SELECT id FROM history WHERE json_extract(body,'$.irn')=? COLLATE NOCASE
                          UNION ALL SELECT id FROM invoices
-                         WHERE position<? AND json_extract(body,'$.irn')=? LIMIT 1""",
+                         WHERE position<? AND json_extract(body,'$.irn')=? COLLATE NOCASE LIMIT 1""",
             (inv.irn, position, inv.irn),
         ).fetchone()
     intake = []
@@ -249,7 +257,7 @@ def snapshot(db, invoice_id, *, before_invoice=False):
         peers,
         context_graph.employee_links(db, v),
         Registration.model_validate_json(reg[0]) if reg else None,
-        date.fromisoformat(as_of) if as_of else None,
+        as_of,
         limit,
         cooling,
         bool(require_tax),

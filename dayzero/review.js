@@ -122,9 +122,8 @@ function usageDetails(box) {
     note(
       box,
       'Offline batch',
-      'This run used local checks only. To run the synthetic demo with AWS, use a free local port and the workshop MFA profile.',
+      'This batch used deterministic checks. Cloud document analysis was disabled.',
     );
-    add(box, 'pre', './run.sh --serve --aws --ai-documents --port 8771');
     add(
       box,
       'p',
@@ -180,6 +179,7 @@ const {
   report: r,
   ic,
   checks,
+  register,
   netting,
   journals,
   pairs,
@@ -194,6 +194,9 @@ const names = {
   PRICE_BELOW_PO: 'Price below PO',
   PR_BUDGET_EXCEEDED: 'PR budget exceeded',
   PR_ALLOCATION_REQUIRED: 'PR split needs review',
+  INVOICE_CUTOFF: 'Invoice outside cutoff or undated',
+  GRN_CUTOFF: 'Receipt outside cutoff or undated',
+  IRP_CUTOFF: 'Tax acknowledgement outside cutoff or undated',
   GRN_REUSED: 'Receipt already billed',
   GRN_MISMATCH: 'Receipt does not match PO',
   GRN_QUANTITY: 'Quantity differs from GRN',
@@ -304,7 +307,7 @@ function modal(heading) {
 get('dismiss').onclick = () => get('modal').close();
 get('footer').textContent = 'Day Zero  ·  Simulation only  ·  No funds moved';
 get('status').textContent =
-  r.providers === 'aws' ? 'AWS batch' : r.providers === 'offline' ? 'Local batch' : 'Cloud batch';
+  r.providers === 'aws' ? 'AWS batch' : r.providers === 'offline' ? 'Batch details' : 'Cloud batch';
 get('status').append(icon('chevron-down'));
 get('status').onclick = () => {
   const box = modal('Batch details');
@@ -793,7 +796,7 @@ document.addEventListener('keydown', (e) => {
 new ResizeObserver(() => {
   if (get('map').clientWidth) renderMap();
 }).observe(get('map'));
-const balanced = r.ic_balanced && (!r.evaluation || r.evaluation.close_verified);
+const balanced = r.ic_balanced && checks.scope && checks.transactions && checks.balances && (!r.evaluation || r.evaluation.close_verified);
 const methodName = (method) =>
   ({ ocr: 'Tesseract', textract: 'AWS Textract', text: 'PDF text', email: 'Email' })[method] ||
   method;
@@ -1011,6 +1014,8 @@ async function connect() {
     const result = await res.json();
     if (!Array.isArray(result.uploads)) return;
     service = result;
+    get('importZip').hidden = result.identity === 'controller';
+    if (result.identity) get('importZip').title = 'Signed in as ' + result.identity;
     get('cloudOption').hidden = !result.guide;
     uploads = result.uploads;
     refreshUploads();
@@ -1032,6 +1037,8 @@ async function uploadDialog() {
     add(box, 'p', 'Omit --aws for offline processing.');
     return;
   }
+  if (service.identity !== 'controller')
+    button(box, 'Import a complete sales ZIP', importArchive, 'outline full', 'files');
   const target = add(box, 'label', '', 'drop');
   target.append(icon('file-up'));
   const label = add(target, 'b', 'Drop a bill here or browse files');
@@ -1066,7 +1073,7 @@ async function uploadDialog() {
     hint.textContent =
       method.value === 'aws'
         ? 'Scan pages go to Textract and extracted text goes to Bedrock in us-east-1. Use approved synthetic bills only.'
-        : 'Processed on this device. Use synthetic bills only.';
+        : 'Processed by the app server. Use synthetic bills only.';
   };
   method.onchange();
   add(

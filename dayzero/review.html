@@ -21,8 +21,11 @@ __icons.svg__
     <button id="salesTab" data-icon="landmark">Order close</button>
     <button id="buyerTab" data-icon="clipboard-list">Procurement<span id="buyerCode" hidden></span></button>
   </div>
+  <div class="group sourceTools">
   <button id="source" class="status" data-icon="files" hidden>Lenskart ZIP</button>
   <button id="status" data-icon="cloud" class="status">Batch details</button>
+  <button id="importZip" class="outline" data-icon="upload" hidden>Import ZIP</button>
+  </div>
 </div>
 <div class="wrap" id="sectionNav">
   <nav id="buyerNav" aria-label="Procurement">
@@ -48,6 +51,7 @@ __icons.svg__
     <div class="group headingTools" id="buyerTools"><select id="company" aria-label="Filter by company" hidden></select>
     <button id="upload" class="primary" data-icon="upload">Upload bill</button></div>
   </div>
+  <div id="cutoffBar" class="card" hidden></div>
   <div id="workspace" hidden></div>
   <div id="procurement" hidden>
   <div id="companyBar" class="card" hidden></div>
@@ -156,6 +160,7 @@ return {start, open, resume, leave, answer, owner, localPlan, detachGuide,
 })() : null;
 </script>
 <script>__workspace.js__</script>
+<script>__archive.js__</script>
 <script>__console.js__</script>
 </body>
 </html>

@@ -60,14 +60,17 @@ def test_wrong_close_despite_zero_delta(batch):
     rows = [
         r for r in data.postings if r.reference != "IC0000" or r.account in {"IC_REVENUE", "IC_AR"}
     ]
-    broken = reconcile(data.entities, rows)
+    broken = reconcile(data.entities, rows, register=data.ic_register)
     assert broken["group_delta_paise"] == 0
     assert not any(broken["entity_delta_paise"].values())
-    assert not broken["balanced"] and len(broken["exceptions"]) == 1
+    assert not broken["balanced"] and broken["exceptions"][0]["reason"] == "INTERCOMPANY_MISMATCH"
     assert score(truth, decisions, broken, timing)["score_pct"] == 0
     # A completely missing pair and a missing reversal must also fail the oracle.
-    missing = reconcile(data.entities, [r for r in rows if r.reference != "IC0000"])
-    assert missing["balanced"]
+    missing = reconcile(
+        data.entities, [r for r in rows if r.reference != "IC0000"], register=data.ic_register
+    )
+    assert not missing["balanced"] and missing["netting"] is None
+    assert missing["exceptions"][0]["reason"] == "IC_TRANSACTION_MISSING"
     assert not score(truth, decisions, missing, timing)["close_verified"]
     edited = {**close, "eliminations": close["eliminations"][:-1]}
     assert not score(truth, decisions, edited, timing)["close_verified"]

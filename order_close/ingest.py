@@ -2,6 +2,7 @@
 
 import csv
 import re
+import stat
 import tempfile
 import zipfile
 from collections import defaultdict
@@ -66,34 +67,106 @@ def parse_bank(text, src):
     return rows, (src, account, opening, closing, opening + sum(x[4] for x in rows) - closing)
 
 
+FEEDS = {
+    "cash_day",
+    "cash_lines",
+    "pickup",
+    "manual",
+    "wallet",
+    "cod_bluedart",
+    "cod_summary",
+    "cod_delhivery",
+    "cod_fsr",
+    "cod_partner_rules",
+    "cod_shadowfax",
+    "cod_velocity",
+    "costs",
+    "cost_rollup",
+    "franchise_franchise_brand_margin",
+    "franchise_franchise_master",
+    "ins_cd",
+    "ins_orders",
+    "ins_rules",
+    "mdr_bank_holidays",
+    "mdr_payment_method_buckets",
+    "mdr_pg_commercials",
+    "oms_order",
+    "oms_payment",
+    "oms_refund",
+    "pg_cred_events",
+    "pg_cred",
+    "pg_easebuzz",
+    "pg_payu",
+    "pg_phonepe",
+    "pg_pinelabs",
+    "pg_plural",
+    "pg_razorpay",
+    "pg_razorpay_pos",
+    "sales",
+}
+
+
+def validated_members(z):
+    items = z.infolist()
+    if len(items) > 6000 or sum(i.file_size for i in items) > 2500 * 1024**2:
+        raise ValueError("Archive exceeds expanded size or file count limit")
+    seen = set()
+    for item in items:
+        path = re.sub("^lenskart-[^/]+/", "", item.filename)
+        if item.is_dir():
+            continue
+        if (
+            not path.isprintable()
+            or len(path) > 300
+            or "\\" in path
+            or set(path.split("/")) & {"", ".", ".."}
+            or path in seen
+            or stat.S_ISLNK(item.external_attr >> 16)
+            or item.flag_bits & 1
+            or item.file_size > 32 * 1024**2
+            or item.compress_type not in {zipfile.ZIP_DEFLATED, zipfile.ZIP_STORED}
+        ):
+            raise ValueError("Invalid ZIP entry")
+        seen.add(path)
+        yield path, item
+
+
 def ingest(db, archive, output):
     groups = defaultdict(list)
     entries, statements = [], []
     inventory = []
     with zipfile.ZipFile(archive) as z:
-        for item in z.infolist():
-            if item.is_dir():
-                continue
-            path = re.sub("^lenskart-[^/]+/", "", item.filename)
+        for path, item in validated_members(z):
             if path.lower().endswith(".md"):
                 continue
             if path.startswith("bank/"):
-                lines, statement = parse_bank(z.read(item).decode(), path)
+                if item.file_size > 2 * 1024**2:
+                    raise ValueError("Oversized bank statement")
+                text = z.read(item).decode()
+                lines, statement = parse_bank(text, path)
                 entries.extend(lines)
-                statements.append(statement)
+                closing_date = re.search(r":62F:[CD](\d{6})INR", text)[1]
+                statements.append(
+                    (*statement, f"20{closing_date[:2]}-{closing_date[2:4]}-{closing_date[4:]}")
+                )
                 inventory.append((path, "bank", len(lines), item.CRC))
             elif path.endswith(".csv"):
-                groups[table(path)].append((path, item))
+                feed = table(path)
+                if feed not in FEEDS:
+                    raise ValueError("Unknown feed")
+                groups[feed].append((path, item))
             else:
                 raise ValueError(f"Unexpected file {path}")
+        if groups.keys() != FEEDS or not statements:
+            raise ValueError("Missing feeds")
         db.execute(
             "create table bank(src varchar,rn int,account varchar,dt date,amt bigint,kind varchar,ref varchar,narr varchar)"
         )
         db.execute(
-            "create table statements(src varchar,account varchar,opening bigint,closing bigint,delta bigint)"
+            "create table statements(src varchar,account varchar,opening bigint,closing bigint,delta bigint,statement_date date)"
         )
         db.executemany("insert into bank values (?,?,?,?,?,?,?,?)", entries)
-        db.executemany("insert into statements values (?,?,?,?,?)", statements)
+        db.executemany("insert into statements values (?,?,?,?,?,?)", statements)
         for name, files in groups.items():
             with tempfile.NamedTemporaryFile(dir=output, suffix=".csv") as out:
                 head = None

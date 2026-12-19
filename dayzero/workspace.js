@@ -17,6 +17,7 @@ function setWorkspace(section) {
   const overview = section === 'overview';
   get('procurement').hidden = !buying;
   get('workspace').hidden = buying;
+  get('cutoffBar').hidden = buying || !get('cutoffBar').childElementCount;
   get('buyerNav').hidden = !buying;
   get('salesNav').hidden = section !== 'orders';
   get('sectionNav').hidden = overview;
@@ -28,7 +29,7 @@ function setWorkspace(section) {
   get('buyerCode').textContent = company;
   get('buyerTab').title = 'Procurement · ' + buyerLabel();
   get('guideDock').classList.remove('compact');
-  get('footer').textContent = 'Day Zero  ·  Local close  ·  Simulation only  ·  No funds moved';
+  get('footer').textContent = 'Day Zero  ·  Finance close  ·  Simulation only  ·  No funds moved';
   for (const [tab, current] of [
     ['buyerTab', buying],
     ['salesTab', section === 'orders'],
@@ -94,7 +95,10 @@ function procurementOverview(parent) {
   const box = add(parent, 'section', '', 'card buyerSummary');
   const info = add(box, 'div', '');
   add(info, 'h2', 'Procurement · ' + buyerLabel()).prepend(icon('clipboard-list'));
-  add(info, 'p', 'Purchase request → PO → GRN → bill  ·  Simulated');
+  add(info, 'p', fmt(r.entities) + ' buyers · Simulated payments' + (asOf ? ' · ' + asOf : ''));
+  if (!company && register)
+    button(info, fmt(pairs.length) + (pairs.length === 1 ? ' intercompany match · ' : ' intercompany matches · ') + (balanced ? 'Checks passed' : 'Review required'),
+      () => navigate('close', '', { tab: 'checks' }), 'link', 'arrow-left-right');
   for (const [key, label] of [
     ['all', 'Supplier bills'],
     ['HOLD', 'On hold'],

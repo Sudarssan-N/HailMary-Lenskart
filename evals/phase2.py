@@ -9,6 +9,7 @@ import pymupdf
 
 from dayzero.gstin import check_digit
 from dayzero.models import Document, Payment, Requisition, Shipment, Translation
+from evals.generator import control_register
 from evals.phase1 import generate_phase1
 from evals.scorer import Expected
 
@@ -42,7 +43,7 @@ def _render(root, inv, case):
 def generate_phase2(seed, root):
     data, truth = generate_phase1(seed)
     root.mkdir(parents=True, exist_ok=True)
-    shipping, fx = truth.pairs[:2]
+    shipping, fx = data.ic_register.transactions[:2]
     adjustments = [
         Shipment(
             kind="IN_TRANSIT",
@@ -167,6 +168,9 @@ def generate_phase2(seed, root):
     data = data.model_copy(
         update={
             "postings": postings,
+            "ic_register": control_register(
+                data.entities, [shipping, fx, *data.ic_register.transactions[2:]], data.as_of
+            ),
             "adjustments": adjustments,
             "orders": orders,
             "invoices": invoices,

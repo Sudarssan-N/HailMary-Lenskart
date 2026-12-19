@@ -163,7 +163,8 @@ def assess(s: Snapshot):
 
 
 class PaymentGuard:
-    def __init__(self, db):
+    def __init__(self, db, history=None):
+        self.history = history
         self.db = db
         self._key = secrets.token_bytes(32)
         self.head = None
@@ -186,6 +187,8 @@ class PaymentGuard:
                 payment.model_dump_json(),
             ),
         )
+        if self.history:
+            self.history.record(s.invoice)
         if s.requisition or s.invoice.receipt_id:
             db.execute(
                 "INSERT INTO commitments VALUES (?,?,?,?)",
@@ -216,6 +219,8 @@ class PaymentGuard:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT 1 FROM decisions WHERE invoice_id=?", (invoice_id,)).fetchone():
                 raise ValueError("Invoice already processed")
+            if self.history:
+                self.history.refresh(invoice_id)
             s = snapshot(db, invoice_id)
             findings, payment, allocations = assess(s)
             if not findings and proposal != "PAY":

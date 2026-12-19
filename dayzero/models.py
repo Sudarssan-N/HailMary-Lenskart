@@ -165,6 +165,40 @@ class Pair(Record):
     amount_paise: Paise
 
 
+class ControlBalance(Record):
+    receivable: int = Field(ge=0)
+    payable: int = Field(ge=0)
+
+
+class AccountBalance(Record):
+    """Debit-positive balances and unsigned period movements in paise."""
+
+    opening: int
+    debits: int = Field(ge=0)
+    credits: int = Field(ge=0)
+    closing: int
+
+
+class TrialBalance(Record):
+    as_of: date
+    accounts: dict[Text, AccountBalance] = Field(min_length=1)
+
+
+class Register(Record):
+    """Independent controller export, including zero-activity legal entities."""
+
+    as_of: date | None = None
+    balances: dict[Text, ControlBalance] = Field(min_length=1)
+    transactions: list[Pair] = Field(min_length=1)
+    closing_accounts: dict[Text, dict[Text, int]] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def unique_references(self):
+        if len({p.reference for p in self.transactions}) != len(self.transactions):
+            raise ValueError("Duplicate register reference")
+        return self
+
+
 class Shipment(Record):
     kind: Literal["IN_TRANSIT"]
     pair: Pair
@@ -203,6 +237,8 @@ class Dataset(Record):
     receipts: list[Receipt]
     invoices: list[Invoice] = Field(min_length=1)
     postings: list[Posting]
+    ic_register: Register | None = None
+    trial_balances: dict[Text, TrialBalance] = Field(default_factory=dict)
     adjustments: list[Shipment | Translation] = Field(default_factory=list)
     documents: list[Document] = Field(default_factory=list)
     employees: list[Employee] = Field(default_factory=list)

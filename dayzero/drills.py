@@ -3,6 +3,7 @@
 import json
 import sqlite3
 from contextlib import closing
+from datetime import date, timedelta
 from decimal import Decimal
 from io import StringIO
 from pathlib import Path
@@ -13,7 +14,14 @@ from dayzero.guard.audit_chain import verify_ledger
 from dayzero.guard.payment_guard import PaymentGuard
 from dayzero.models import Decision, Invoice, Order
 
-SCENARIOS = ("original", "bank_override", "wrong_total")
+SCENARIOS = (
+    "original",
+    "bank_override",
+    "wrong_total",
+    "future_receipt",
+    "future_registration",
+    "paid_retry",
+)
 
 
 def _restore(db, output, invoice_id):
@@ -69,7 +77,48 @@ def drill(output, invoice_id, scenario):
         inv, original = _restore(db, output, invoice_id)
         expected = original.decision
         reasons = original.reasons
-        if scenario == "bank_override":
+        if scenario in {"future_receipt", "future_registration", "paid_retry"}:
+            if original.decision != "PAY":
+                raise ValueError("Choose an eligible invoice for this drill.")
+            expected = "HOLD"
+            if scenario == "paid_retry":
+                db.execute(
+                    "INSERT INTO history SELECT id,vendor,number_key,body FROM invoices WHERE id=?",
+                    (invoice_id,),
+                )
+                reasons = ["DUP_EXACT"]
+            else:
+                cutoff = db.execute("SELECT as_of FROM policy").fetchone()[0]
+                if not cutoff:
+                    raise ValueError("Choose a batch with a payment cutoff.")
+                later = (date.fromisoformat(cutoff) + timedelta(days=1)).isoformat()
+                if scenario == "future_registration":
+                    updated = db.execute(
+                        """UPDATE registrations SET body=json_set(body,'$.acknowledged_on',?)
+                        WHERE invoice_id=?""",
+                        (later, invoice_id),
+                    )
+                    if not updated.rowcount:
+                        raise ValueError("Choose an invoice with a tax registration.")
+                    reasons = ["IRP_CUTOFF"]
+                else:
+                    # Remove the last accepted delivery from the available pool.
+                    # For an explicit claim test the claimed receipt itself.
+                    if inv.receipt_id:
+                        db.execute(
+                            "UPDATE receipts SET body=json_set(body,'$.accepted_on',?) WHERE id=?",
+                            (later, inv.receipt_id),
+                        )
+                        reasons = ["GRN_CUTOFF"]
+                    else:
+                        db.execute(
+                            """UPDATE receipts SET body=json_set(body,'$.accepted_on',?)
+                            WHERE id=(SELECT id FROM receipts WHERE po_id=? AND
+                            json_extract(body,'$.pending')=0 ORDER BY id DESC LIMIT 1)""",
+                            (later, original.allocations[0].po_id),
+                        )
+                        reasons = ["QTY_EXCEEDS_RECEIPT"]
+        elif scenario == "bank_override":
             vendor = db.execute("SELECT body FROM vendors WHERE id=?", (inv.vendor_id,)).fetchone()
             if not vendor:
                 raise ValueError("Use an invoice with a known vendor for this drill.")
@@ -118,6 +167,7 @@ def drill(output, invoice_id, scenario):
             "passed": passed,
             "decision": result.decision,
             "reasons": result.reasons,
+            "evidence": [f.model_dump() for f in result.evidence],
             "intercepted": result.guard_intercepted,
             "payments": payments,
             "allocations": allocated,

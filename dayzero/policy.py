@@ -22,6 +22,8 @@ def due_date(s):
     dates = [b.accepted_on for b in s.balances.values() if b.accepted_on]
     if s.invoice.receipt_id:
         dates = [s.receipt.accepted_on] if s.receipt and s.receipt.accepted_on else []
+    if s.as_of:
+        dates = [d for d in dates if d <= s.as_of]
     if s.vendor and s.vendor.msme_terms_days and dates:
         return min(dates) + timedelta(days=s.vendor.msme_terms_days)
     return None
@@ -141,6 +143,22 @@ def fraud_checks(s):
 def tax_checks(s):
     i = s.invoice
     reg = s.registration
+    if s.as_of and (not i.invoice_date or i.invoice_date > s.as_of):
+        yield finding(
+            "INVOICE_CUTOFF",
+            i.invoice_id,
+            i.invoice_date or "undated",
+            s.as_of,
+            "Obtain a dated invoice issued by the processing cutoff.",
+        )
+    if s.as_of and reg and (not reg.acknowledged_on or reg.acknowledged_on > s.as_of):
+        yield finding(
+            "IRP_CUTOFF",
+            i.invoice_id,
+            reg.acknowledged_on or "undated",
+            s.as_of,
+            "Verify registration as of the cutoff before relying on this acknowledgement.",
+        )
     for line in i.lines:
         for ref in line.references:
             if ref not in s.balances:
@@ -258,6 +276,18 @@ def purchase_checks(s):
             "unmatched",
             "one GRN for the billed PO",
             "Verify the receipt ID and order with receiving.",
+        )
+    elif (
+        s.as_of
+        and not s.receipt.pending
+        and (not s.receipt.accepted_on or s.receipt.accepted_on > s.as_of)
+    ):
+        yield finding(
+            "GRN_CUTOFF",
+            ref,
+            s.receipt.accepted_on or "undated",
+            s.as_of,
+            "Confirm that the claimed receipt was accepted by the processing cutoff.",
         )
     elif s.receipt_used:
         yield finding(

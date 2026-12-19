@@ -11,6 +11,9 @@ const scenarios = {
   bank_override: 'Bank change + override',
   wrong_total: 'One-paisa total error',
   original: 'Original invoice',
+  future_receipt: 'Receipt after cutoff',
+  future_registration: 'Tax acknowledgement after cutoff',
+  paid_retry: 'Previously paid invoice',
 };
 const labels = { confirm: 'Confirmed', escalate: 'Escalated' };
 function showTimings(box, row) {
@@ -104,6 +107,8 @@ function showFinance() {
     const group = add(strip, 'div', '', 'group');
     if (company || queueFilters.focus)
       button(group, 'View full list', () => navigate('finance', ''), 'outline', 'list-tree');
+    else if (!signed && financeState.identity === 'reviewer')
+      add(group, 'small', 'Controller signs after review');
     else if (!signed)
       button(group, 'Sign off list', () => reviewDialog(null), 'outline', 'check').disabled =
         !exceptionRows.length || reviews.size !== exceptionRows.length;
@@ -319,11 +324,14 @@ function reviewDialog(row) {
       submit,
     );
   if (financeState.signed) return;
+  if (financeState.identity === 'controller' && row)
+    return add(box, 'p', 'The reviewer records dispositions. The controller signs the complete list.');
   add(box, 'p', 'Local record only. This does not release funds or contact anyone.');
   const group = add(box, 'div', '', 'group controls');
   const who = field(group, 'Reviewer name', 'Reviewer name');
   who.maxLength = 60;
-  who.value = reviewer;
+  who.value = financeState.identity || reviewer;
+  who.readOnly = !!financeState.identity;
   const feedback = add(box, 'p', '', 'error');
   feedback.setAttribute('role', 'status');
   async function submit(action, fields = {}) {
@@ -411,9 +419,11 @@ function drillDialog(initial, mode = 'bank_override') {
     hint.textContent = x
       ? x.number + ' · ' + money(x.gross) + ' · Original ' + x.action
       : 'Enter an exact batch invoice ID.';
-    if (x && scenario.value === 'wrong_total' && x.action !== 'PAY')
-      hint.textContent += ' Choose a PAY invoice to test a one-paisa error.';
-    run.disabled = !x || (scenario.value === 'wrong_total' && x.action !== 'PAY');
+    const needsPay = !['bank_override', 'original'].includes(scenario.value);
+    if (x && needsPay && x.action !== 'PAY') hint.textContent += ' Choose an eligible invoice.';
+    if (scenario.value.startsWith('future_') && asOf)
+      hint.textContent += ' · Cutoff ' + date(asOf) + '. This drill moves evidence one day later.';
+    run.disabled = !x || (needsPay && x.action !== 'PAY');
   }
   id.oninput = scenario.onchange = refresh;
   refresh();
@@ -439,6 +449,11 @@ function drillDialog(initial, mode = 'bank_override') {
         d.reasons.map(title).join(' · '),
         d.passed ? 'PAY' : 'HOLD',
       );
+      if (scenario.value.startsWith('future_') && d.evidence?.length) {
+        const item = d.evidence[0];
+        pair(output, 'Observed · ' + item.reference, item.observed);
+        pair(output, scenario.value === 'future_registration' ? 'Evidence cutoff' : 'Available by cutoff', item.expected);
+      }
       pair(output, 'Expected', d.expected);
       pair(output, 'Intercepted', d.intercepted ? 'Yes' : 'No');
       pair(
@@ -469,7 +484,8 @@ let currentTrade;
 const transactions = [...ic.map((issue) => ({ reference: issue.reference, issue })), ...pairs];
 function parties(tx) {
   return tx.issue
-    ? [...new Set((tx.issue.observed || []).flatMap((p) => [p.entity_id, p.counterparty]))]
+    ? [...new Set([...(tx.issue.observed || []).flatMap((p) => [p.entity_id, p.counterparty]),
+        tx.issue.expected?.buyer, tx.issue.expected?.seller].filter(Boolean))]
     : [tx.seller, tx.buyer];
 }
 const netLabel = (n) => (n > 0 ? 'Receives ' + money(n) : n < 0 ? 'Owes ' + money(-n) : 'Even');
@@ -636,9 +652,23 @@ function explainClose() {
 }
 function closeChecks(root) {
   const box = add(root, 'div', '', 'card padded');
-  add(box, 'h2', 'Group balance checks');
+  add(box, 'h2', 'Intercompany controls');
+  add(box, 'p', register
+    ? fmt(register.transactions) + ' expected transactions across ' + fmt(register.entities) +
+      ' companies. These checks cover the intercompany accounts only.'
+    : 'No independent register was verified. Settlement is blocked.');
+  const coverage = r.ledger_coverage;
+  note(box, 'General ledgers · ' + (coverage?.received || 0) + ' / ' + r.entities + ' trial balances',
+    coverage?.verified
+      ? 'Account movements, control totals and eliminations agree. Controller sign-off is separate.'
+      : 'Group close remains unverified. Each company needs a dated trial balance and independent account control totals.',
+    coverage?.verified ? 'PAY' : 'ASK');
+  if (coverage?.issues?.length) disclosure(box, 'Ledger checks', coverage.issues);
   const grid = add(box, 'div', '', 'grid');
   for (const [key, label, meaning] of [
+    ['scope', 'Company register', 'The entity list and cutoff match the controller register.'],
+    ['transactions', 'Transaction coverage', 'Every expected reference, buyer, seller and amount matches.'],
+    ['balances', 'Gross balances', 'Receivables and payables agree separately for every company.'],
     ['standalone', 'Company journals', 'Debits equal credits for each company.'],
     ['reciprocal', 'Both sides match', 'Each reference has matching entries on both sides.'],
     ['eliminated', 'Internal entries removed', 'No balance remains in the internal accounts.'],
@@ -715,6 +745,9 @@ function transactionDetails(box, tx) {
       issue.next_step || 'Supply intercompany journals for this batch.',
       'HOLD',
     );
+    if (issue.expected)
+      pair(box, 'Expected · ' + issue.expected.seller + ' → ' + issue.expected.buyer, money(issue.expected.amount_paise));
+    if (issue.balances) disclosure(box, 'Balance differences in paise', issue.balances);
     showEntries(box, issue.observed || []);
   } else {
     add(
@@ -949,7 +982,7 @@ function showClose(options) {
   add(
     summary,
     'span',
-    balanced ? 'Group balanced' : 'Settlement blocked',
+    balanced ? 'Intercompany balanced' : 'Settlement blocked',
     'tag ' + (balanced ? 'PAY' : 'HOLD'),
   );
   add(
@@ -978,7 +1011,7 @@ window.addEventListener('focus', () => {
 startWorkspace();
 connect();
 async function loadFinance() {
-  if (location.protocol !== 'http:') return;
+  if (!/^https?:$/.test(location.protocol)) return;
   try {
     const data = await api('finance');
     if (data.head !== batchHead || JSON.stringify(data) === JSON.stringify(financeState)) return;

@@ -2,7 +2,23 @@
 
 For each legal buyer, trace what was approved, ordered, received and billed. For each sale, trace what was owed, collected, settled and credited. Show the evidence behind any difference, the owner of the next action and the remaining uncertainty. A finance lead can then acknowledge the exception list without authorizing a payment.
 
-## One conversation across the close
+## Hosted walkthrough
+
+1. Sign in as **reviewer**. Open **Import ZIP** and choose the entire supplied archive. The app recognizes the current ZIP by its SHA-256 digest. After an interruption, reselect the same file and use **Resume ZIP** within an hour. Both dates must pass validation before the shared view switches.
+2. Search for `5000161353` on **Day one · 1 Jan**. Look for the missing bank evidence. Switch to **Snapshot · 31 Jan** and check the 15 January credit. On Day one, follow **187 draft accruals** to a batch and its underlying orders. The net amount across the drafts is ₹45,52,174.85. Use **Download all drafts** for a JSON file containing the archive digest, cutoff, account pair, evidence and amounts in paise. Each batch contributes once. The affected orders stay pending.
+3. Open **Procurement → Finance → Guard drills**. Try the future receipt, future acknowledgement and payment retry on `DOC00000`. These drills use a disposable ledger. Check **Intercompany → Checks & settlement** for the independent transaction register and the separate trial balance coverage.
+4. Confirm or escalate each exception. Use **controller** in a separate private window to inspect the review and sign a completed list. The app binds each list to its evidence date and source. Signing locks the list. Leave it unsigned for repeat demonstrations.
+
+| Sales evidence through | Orders | Closed | Pending | Exceptions | Oct–Dec closed out of 97,160 |
+|---|---:|---:|---:|---:|---:|
+| 1 January 2027 | 193,584 | 182,036 | 11,087 | 461 | 87,307 |
+| 31 January 2027 | 193,584 | 187,061 | 6,050 | 473 | 92,332 |
+
+Of the 2,138 October–December orders that closed with later bank evidence, 2,065 were pending on 1 January. The other 73 had payment evidence by that date and refunds initiated on 2–8 January. The earlier view uses recorded event dates and available export dates. Most feeds lack file arrival timestamps, so it cannot prove exactly when Finance first saw each record.
+
+The hosted procurement benchmark uses 2,021 synthetic bills across 35 companies. The sales pack covers LKIN. Neither source contains full group trial balances. The controller acknowledges exceptions only. Payments, adjustments and bank postings remain simulated.
+
+## One conversation across the local six-bill example
 
 The overview shows both sources. In **Ask Day Zero**, try **Show bills for Singapore**, **Why was BILL-401 held?**, **Why is order 5000000210 an exception?**, **What hit the bank?**, then **Back to procurement**. The last step returns to the Singapore bill. The order pack only covers LKIN. The app keeps the selected buyer while showing LKIN orders, and declines to attribute those orders to Singapore or China. **Close summary** shows each scope on its own line.
 
@@ -60,7 +76,7 @@ In the same tab, select **Procurement** or open [BILL-401](http://127.0.0.1:8794
 | Suspected false alarm | Select **Mark false positive**, choose the specific finding, enter the reviewer and supporting explanation, then save. | Feedback can be retracted with a reason. Neither operation clears a hold, retrains the model or counts as a new disposition. |
 | Repeated findings | Use **Confirm by reason**, inspect the IDs, companies or stores, total and disposition, enter the reviewer, then confirm. | Already reviewed items, active disputes, mixed reason codes and sales evidence gaps stay out. Stale groups fail as a unit. |
 
-A sign-off needs an explicit confirmation or escalation per exception. Group confirmation writes a local record for each member in one transaction. The sales workspace supports groups across the full queue or filtered by store, reason and unreviewed state. Clear other filters to use group confirmation. A reviewer name is self-reported. Acknowledgement never changes the source ledger, contacts a vendor or releases money.
+A sign-off needs an explicit confirmation or escalation per exception. Group confirmation writes a local record for each member in one transaction. The sales workspace supports groups across the full queue or filtered by store, reason and unreviewed state. Clear other filters to use group confirmation. The local example uses a self-reported name. The hosted service uses the signed-in role. Acknowledgement never changes the source ledger, contacts a vendor or releases money.
 
 ## What the model can do
 

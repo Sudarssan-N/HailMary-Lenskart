@@ -74,6 +74,7 @@ def write_review(output, data, decisions, close, report):
             "ic": close["exceptions"],
             "journals": close["adjustments"],
             "checks": close["checks"],
+            "register": close.get("register"),
             "netting": close["netting"],
         },
         separators=(",", ":"),
@@ -88,6 +89,7 @@ def render_review(payload, *, unified=False):
         script = Path(__file__).with_name(filename).read_text() if unified else ""
         page = page.replace("__" + filename + "__", script)
     for filename in (
+        "archive.js",
         "workspace.js",
         "sales.css",
         "review.css",

@@ -31,7 +31,7 @@ def silent(*args, **kwargs):
 
 def test_reciprocal_adjustments_netting_and_reversal(batch):
     data, truth, _ = batch
-    result = reconcile(data.entities, data.postings, data.adjustments, data.as_of)
+    result = reconcile(data.entities, data.postings, data.adjustments, data.as_of, data.ic_register)
     assert result["balanced"] and all(result["checks"].values())
     assert len(result["matched"]) == 300
     assert result["adjustments"][1]["entries"][0]["amount_paise"] == 50000
@@ -61,7 +61,7 @@ def test_unverified_adjustment_prevents_settlement(batch, which, change):
     data, _, _ = batch
     items = list(data.adjustments)
     items[which] = items[which].model_copy(update=change)
-    result = reconcile(data.entities, data.postings, items, data.as_of)
+    result = reconcile(data.entities, data.postings, items, data.as_of, data.ic_register)
     assert not result["balanced"] and result["netting"] is None
     assert len(result["matched"]) == 299
     assert result["exceptions"][0]["reference"] == items[which].pair.reference
@@ -71,7 +71,7 @@ def test_post_cutoff_shipment_cannot_be_accrued(batch):
     data, _, _ = batch
     ship, fx = data.adjustments
     ship = ship.model_copy(update={"shipped": ship.received})
-    result = reconcile(data.entities, data.postings, [ship, fx], data.as_of)
+    result = reconcile(data.entities, data.postings, [ship, fx], data.as_of, data.ic_register)
     assert not result["balanced"]
     assert result["exceptions"][0]["reason"] == "INVALID_ADJUSTMENT_EVIDENCE"
 

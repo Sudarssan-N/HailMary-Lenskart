@@ -1,0 +1,25 @@
+[Unit]
+Description=Day Zero finance workspace
+After=network-online.target
+
+[Service]
+User=dayzero
+Group=dayzero
+WorkingDirectory=/opt/dayzero
+EnvironmentFile=/etc/dayzero.env
+Environment=DAYZERO_DATA=/var/lib/dayzero
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/dayzero/.venv/bin/python -m dayzero.cli --serve --resume /var/lib/dayzero/procurement
+Restart=on-failure
+RestartSec=5
+StateDirectory=dayzero
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+MemoryMax=6G
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

@@ -117,7 +117,11 @@ def rehearse(directory, aws_run=None):
 
     def run(*args):
         subprocess.run(
-            [ROOT / "run.sh", *args], cwd=directory, check=True, stdout=subprocess.DEVNULL
+            [ROOT / "run.sh", *args],
+            cwd=directory,
+            check=True,
+            stdout=subprocess.DEVNULL,
+            env={**os.environ, "DAYZERO_DATA": str(directory / "verification-history")},
         )
 
     first, replay = directory / "first", directory / "replay"
@@ -164,6 +168,9 @@ def rehearse(directory, aws_run=None):
         ("CASE-FLOW", "original"),
         ("CASE-FLOW", "bank_override"),
         ("CASE-FLOW", "wrong_total"),
+        ("DOC00000", "future_receipt"),
+        ("DOC00000", "future_registration"),
+        ("DOC00000", "paid_retry"),
         ("FILE-INJECTION", "original"),
         ("FILE-EMAIL", "original"),
         ("FILE-AMOUNT", "original"),
@@ -175,7 +182,7 @@ def rehearse(directory, aws_run=None):
         if not result["result"]["passed"]:
             raise SystemExit(f"Guard drill failed: {invoice_id} {mode}")
     run("--replay-drills", replay)
-    print("Seven captured guard drills passed after ledger verification.")
+    print("Ten captured guard drills passed after ledger verification.")
 
 
 if __name__ == "__main__":

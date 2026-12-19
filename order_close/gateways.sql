@@ -47,6 +47,10 @@ select lenskart_order_id,'RAZORPAY_POS',txn_id,debitcredit_type='DEBIT',p(gross_
  p(mdr_amt),p(cgst_amt)+p(sgst_amt)+p(igst_amt),p(net_amount),payment_mode,settle_date::date,
  tid||'|'||settle_date::date,loc(src,rn) from pg_razorpay_pos;
 
+delete from pg_raw where settled>evidence_date() or
+ (evidence_date()<date '2027-01-31' and (settled is null or
+ regexp_extract(evidence,'[0-9]{4}-[0-9]{2}-[0-9]{2}')::date>evidence_date()));
+
 create or replace table pg as
 with unique_pg as (
  select *, count(*) over(partition by provider,txn) copies from pg_raw

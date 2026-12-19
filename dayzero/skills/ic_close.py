@@ -111,7 +111,7 @@ def _pair(ref, rows):
     return Pair(reference=ref, seller=a, buyer=b, amount_paise=x).model_dump()
 
 
-def reconcile(entities, postings, adjustments=(), as_of=None):
+def reconcile(entities, postings, adjustments=(), as_of=None, register=None):
     groups = defaultdict(list)
     balances = dict.fromkeys(entities, 0)
     residual = dict.fromkeys(
@@ -131,7 +131,8 @@ def reconcile(entities, postings, adjustments=(), as_of=None):
         book(p.model_dump())
     if not postings:
         exceptions.append({"reason": "NO_IC_EVIDENCE"})
-    for ref in sorted(set(groups) | set(evidence)):
+    expected = {p.reference: p.model_dump() for p in register.transactions} if register else {}
+    for ref in sorted(set(groups) | set(evidence) | set(expected)):
         rows = groups[ref]
         item = evidence.get(ref)
         reason = "INTERCOMPANY_MISMATCH"
@@ -148,12 +149,20 @@ def reconcile(entities, postings, adjustments=(), as_of=None):
                 for entry in journal["entries"]:
                     book(entry)
         pair = _pair(ref, rows)
-        if not pair or (item and reason != "INTERCOMPANY_MISMATCH"):
+        if register:
+            if ref not in expected:
+                reason = "IC_UNREGISTERED"
+            elif not groups[ref]:
+                reason = "IC_TRANSACTION_MISSING"
+            elif pair and pair != expected[ref]:
+                reason = "IC_REGISTER_MISMATCH"
+        if not pair or reason != "INTERCOMPANY_MISMATCH":
             exceptions.append(
                 {
                     "reference": ref,
                     "reason": reason,
                     "observed": [r.model_dump() for r in rows],
+                    "expected": expected.get(ref),
                     "next_step": "Controller to reconcile both journals and supporting evidence.",
                 }
             )
@@ -167,9 +176,47 @@ def reconcile(entities, postings, adjustments=(), as_of=None):
             eliminations.append(reverse)
             book(reverse, False)
     group_delta = sum(residual.values())
+    reciprocal = not exceptions
+    scope = bool(register and register.as_of == as_of and register.balances.keys() == set(entities))
+    if not register:
+        exceptions.append(
+            {
+                "reason": "IC_REGISTER_MISSING",
+                "next_step": "Supply the independent transaction and balance register.",
+            }
+        )
+    elif not scope:
+        exceptions.append(
+            {
+                "reason": "IC_SCOPE_MISMATCH",
+                "next_step": "Reconcile the entity roster and cutoff with the controller export.",
+            }
+        )
+    totals = {e: {"receivable": 0, "payable": 0} for e in entities}
+    for pair in matched:
+        totals[pair["seller"]]["receivable"] += pair["amount_paise"]
+        totals[pair["buyer"]]["payable"] += pair["amount_paise"]
+    differences = {
+        e: {"expected": b.model_dump(), "matched": totals.get(e)}
+        for e, b in (register.balances.items() if register else ())
+        if totals.get(e) != b.model_dump()
+    }
+    if differences:
+        exceptions.append(
+            {
+                "reason": "IC_BALANCE_MISMATCH",
+                "balances": differences,
+                "next_step": "Reconcile gross receivables and payables by entity.",
+            }
+        )
     checks = {
+        "scope": scope,
+        "transactions": bool(
+            register and len(matched) == len(expected) and set(groups) == expected.keys()
+        ),
+        "balances": bool(scope and not differences),
         "standalone": not any(balances.values()),
-        "reciprocal": not exceptions,
+        "reciprocal": reciprocal,
         "eliminated": not any(residual.values()),
         "group": group_delta == 0,
     }
@@ -177,6 +224,13 @@ def reconcile(entities, postings, adjustments=(), as_of=None):
     return {
         "balanced": balanced,
         "checks": checks,
+        "register": {
+            "entities": len(register.balances),
+            "transactions": len(expected),
+            "as_of": str(register.as_of) if register.as_of else None,
+        }
+        if register
+        else None,
         "entity_delta_paise": balances,
         "group_delta_paise": group_delta,
         "residual_paise": residual,

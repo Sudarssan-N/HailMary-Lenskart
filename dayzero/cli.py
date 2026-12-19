@@ -3,7 +3,6 @@ import hashlib
 import json
 import os
 import sqlite3
-import subprocess
 import sys
 from collections import Counter
 from contextlib import closing
@@ -13,6 +12,7 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
+from dayzero.archive import DAY_ONE, active_folder, build, storage
 from dayzero.guard.audit_chain import verify_ledger
 from dayzero.models import Dataset, Invoice
 from dayzero.pipeline import run
@@ -79,6 +79,9 @@ def main():
     root = Path(__file__).resolve().parents[1]
     if args.lenskart and (not args.serve or args.orders):
         parser.error("Use --serve with one of --lenskart ZIP or --orders DIRECTORY")
+    home = storage(root)
+    if args.serve and not (args.orders or args.lenskart):
+        args.orders = active_folder(home)
     if args.serve and not (args.orders or args.lenskart):
         archives = list(root.glob("lenskart-0-day-close-*.zip"))
         if len(archives) > 1:
@@ -88,26 +91,19 @@ def main():
         os.umask(0o077)
         with args.lenskart.open("rb") as source_zip:
             digest = hashlib.file_digest(source_zip, "sha256").hexdigest()
-        folder = root / "output" / ("lenskart-" + digest[:12])
-        if not folder.exists():
-            subprocess.run(
-                [
-                    sys.executable,
-                    "-B",
-                    str(root / "order_close" / "run.py"),
-                    str(args.lenskart),
-                    "--output",
-                    str(folder),
-                ],
-                check=True,
-            )
+        folder = home / ("lenskart-" + digest[:12])
+        if not folder.exists() or (
+            not (folder / DAY_ONE).is_dir()
+            and json.loads((folder / "summary.json").read_text()).get("snapshot")
+        ):
+            build(args.lenskart, folder, print)
         args.orders = folder
     # The default buyer ledger has a stable location so reviewer actions survive restarts.
     # Explicit input/seed runs still use a fresh output directory.
     if args.serve and not (args.resume or args.input or args.seed is not None or args.baseline):
         args.input = root / "examples" / "procurement"
         if not args.output and not args.ai_documents and not args.cloud:
-            saved = root / "output" / "procurement-demo"
+            saved = home / "procurement-demo"
             if (saved / "audit.json").is_file():
                 args.resume = saved
                 args.input = None
@@ -192,7 +188,12 @@ def main():
         (fixtures / "truth.json").write_text(truth.model_dump_json(indent=2))
 
     decisions, close, timing = run(
-        data, out, document_root=documents, router=router, ai_documents=args.ai_documents
+        data,
+        out,
+        document_root=documents,
+        router=router,
+        ai_documents=args.ai_documents,
+        payment_history=home / "payment-history.sqlite" if args.input else None,
     )
     report = {
         "mode": "simulation",
@@ -214,6 +215,9 @@ def main():
         "ic_pairs_matched": len(close["matched"]),
         "ic_exceptions": len(close["exceptions"]),
         "ic_balanced": close["balanced"],
+        "ledger_coverage": {
+            k: v for k, v in close["ledgers"].items() if k != "group_balances_paise"
+        },
         "timing": timing,
         "evaluation": score(truth, decisions, close, timing) if truth else None,
     }
@@ -233,7 +237,11 @@ def main():
         from dayzero.server import serve
 
         serve(args.port, out, data.invoices, router, orders)
-    return int(not close["balanced"] or bool(truth and report["evaluation"]["severity"]["S0"]))
+    return int(
+        not close["balanced"]
+        or (bool(data.trial_balances) and not close["ledgers"]["verified"])
+        or bool(truth and report["evaluation"]["severity"]["S0"])
+    )
 
 
 if __name__ == "__main__":

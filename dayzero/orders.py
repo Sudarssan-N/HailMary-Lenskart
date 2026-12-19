@@ -24,7 +24,24 @@ class Orders:
         self.summary = json.loads((folder / "summary.json").read_text())
         self.daily = json.loads((folder / "daily.json").read_text())
         with self.connect() as db:
-            self.summary["source_sample"] = evaluate(db, self.summary.get("archive_sha256"))
+            if (
+                "stores" in self.summary
+                and self.summary.get("snapshot")
+                and "quarter" not in self.summary
+            ):
+                self.summary["quarter"] = rows(
+                    db,
+                    """
+                    SELECT count(*) orders, count(*) FILTER(status='CLOSED') closed,
+                    count(*) FILTER(status='PENDING') pending, count(*) FILTER(status='EXCEPTION') exceptions
+                    FROM orders WHERE business_date >= DATE '2026-10-01'""",
+                    [],
+                )[0]
+            self.summary["source_sample"] = (
+                evaluate(db, self.summary.get("archive_sha256"))
+                if self.summary.get("snapshot") == "2027-01-31"
+                else None
+            )
             counts = db.execute("""SELECT count(*), count(*) FILTER(status='CLOSED'),
                                    count(*) FILTER(status='PENDING'), count(*) FILTER(status='EXCEPTION')
                                    FROM orders""").fetchone()
@@ -43,6 +60,30 @@ class Orders:
         if len(args) != len(pairs) or any(len(v) > 80 for v in args.values()):
             raise ValueError("Invalid order filters")
         with self.connect() as db:
+            if args == {"view": "drafts"}:
+                if "accruals" not in self.summary:
+                    raise ValueError("No draft evidence for this snapshot")
+                drafts = rows(
+                    db,
+                    """SELECT batch, provider, orders, expected_net AS net_paise,
+                        debit_account, credit_account, amount_paise, evidence
+                        FROM accruals ORDER BY batch""",
+                    [],
+                )
+                control = self.summary["accruals"]
+                if (
+                    len(drafts) != control["batches"]
+                    or sum(d["net_paise"] for d in drafts) != control["net"]
+                    or sum(d["amount_paise"] for d in drafts) != control["gross"]
+                ):
+                    raise ValueError("Draft journal does not match the close")
+                return {
+                    "status": "DRAFT",
+                    "currency": "INR",
+                    "as_of": self.summary["snapshot"],
+                    "archive_sha256": self.summary["archive_sha256"],
+                    "batches": drafts,
+                }
             if set(args) == {"detail"}:
                 oid = args["detail"]
                 order = rows(db, "SELECT * FROM orders WHERE order_id=?", [oid])
@@ -67,11 +108,26 @@ class Orders:
             enhanced = "stores" in self.summary
             if enhanced and args.get("view") == "settlements":
                 del args["view"]
+                columns = "s.*"
+                table = "settlements s"
+                clauses = []
+                if "accruals" in self.summary:
+                    table += " LEFT JOIN accruals a USING(batch)"
+                    columns += ",a.debit_account,a.credit_account"
+                    if args.get("accrual") == "draft":
+                        del args["accrual"]
+                        clauses.append("a.batch IS NOT NULL")
                 if args.keys() - {"provider", "result", "batch"}:
                     raise ValueError("Unknown settlement filter")
-                where = " AND ".join(f"{k}=?" for k in args) or "TRUE"
+                clauses.extend(f"s.{k}=?" for k in args)
                 return self._page(
-                    db, "settlements", "*", where, list(args.values()), page, "result,settled,batch"
+                    db,
+                    table,
+                    columns,
+                    " AND ".join(clauses) or "TRUE",
+                    list(args.values()),
+                    page,
+                    "s.result,s.settled,s.batch",
                 )
             columns = "order_id,business_date,channel,status,evidence_type,due,errors,gaps"
             clauses, params = [], []
