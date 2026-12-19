@@ -165,8 +165,17 @@ def ingest(db, archive, output):
         db.execute(
             "create table statements(src varchar,account varchar,opening bigint,closing bigint,delta bigint,statement_date date)"
         )
-        db.executemany("insert into bank values (?,?,?,?,?,?,?,?)", entries)
-        db.executemany("insert into statements values (?,?,?,?,?,?)", statements)
+        # One commit for all statement headers and lines. A separate durable
+        # write per line dominates import time on a network-backed volume.
+        print("Reading bank statements", flush=True)
+        db.execute("BEGIN TRANSACTION")
+        try:
+            db.executemany("insert into bank values (?,?,?,?,?,?,?,?)", entries)
+            db.executemany("insert into statements values (?,?,?,?,?,?)", statements)
+            db.execute("COMMIT")
+        except Exception:
+            db.execute("ROLLBACK")
+            raise
         for name, files in groups.items():
             with tempfile.NamedTemporaryFile(dir=output, suffix=".csv") as out:
                 head = None
