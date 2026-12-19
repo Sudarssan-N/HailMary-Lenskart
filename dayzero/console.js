@@ -1008,8 +1008,9 @@ document
 window.addEventListener('focus', () => {
   if (view === 'leadership') loadFinance();
 });
-startWorkspace();
-connect();
+// The initial route closes any open dialog. Enable file pickers after it settles.
+if (sales) get('heading').textContent = 'Opening verified close…';
+startWorkspace().then(connect);
 async function loadFinance() {
   if (!/^https?:$/.test(location.protocol)) return;
   try {
