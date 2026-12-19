@@ -1,0 +1,782 @@
+nav {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  white-space: nowrap;
+  min-width: 0;
+}
+@media (max-width: 1150px) {
+  nav {
+    gap: 6px;
+  }
+  nav .icon {
+    display: none;
+  }
+  header .wrap {
+    gap: 2%;
+  }
+}
+.consoleTiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+.consoleTiles .metric b {
+  font-size: clamp(20px, 2vw, 29px);
+  overflow-wrap: anywhere;
+}
+.consoleTiles .metric small {
+  display: block;
+  margin-top: 6px;
+}
+.consoleTiles div.metric:hover {
+  border-color: var(--border);
+}
+.consoleTiles .metric.filtered {
+  box-shadow: inset 0 0 0 1px var(--tone);
+}
+.toolbar,
+.footline {
+  padding: 15px 20px;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.toolbar .group,
+.footline .group,
+.controls {
+  flex-wrap: wrap;
+}
+.toolbar input,
+.controls input {
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 14px;
+  height: 35px;
+  width: 185px;
+}
+.toolbar select,
+.controls select {
+  max-width: 100%;
+}
+.footline {
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 13px;
+}
+.controls {
+  margin: 14px 0;
+}
+.controls input,
+.controls select {
+  flex: 1;
+  min-width: 145px;
+}
+.cases {
+  padding: 16px 20px;
+  margin-bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+.cases > div:first-child {
+  margin-right: auto;
+}
+.cases progress {
+  max-width: 100%;
+  width: 200px;
+  accent-color: var(--accent);
+}
+.cases small {
+  display: block;
+}
+.inspectable tr:hover {
+  background: #f6f5ff;
+  cursor: pointer;
+}
+.inspectable td {
+  max-width: 225px;
+}
+.inspectable td small {
+  display: block;
+  font-weight: 400;
+  margin-top: 2px;
+}
+.inspectable td button {
+  max-width: 100%;
+  overflow: hidden;
+  display: block;
+  text-overflow: ellipsis;
+}
+#content .traceSteps td,
+#content .traceSteps th {
+  padding: 9px 7px;
+  font-size: 12px;
+}
+.traceSteps {
+  margin-top: 12px;
+}
+.card .toolbar h2 {
+  white-space: normal;
+}
+#orders .padded {
+  margin-top: 16px;
+}
+#close .matrix {
+  margin-top: 16px;
+}
+#content .controls .primary {
+  margin-top: 0;
+}
+#content .note {
+  overflow-wrap: anywhere;
+}
+#content .pair b {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#content .pair span {
+  flex-shrink: 0;
+  max-width: 48%;
+}
+#content .full {
+  white-space: normal;
+}
+#content .controls button {
+  white-space: normal;
+}
+#content details button {
+  white-space: normal;
+  text-align: left;
+}
+#content .splitAmounts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 10px 0;
+}
+.splitAmounts div {
+  padding: 11px 13px;
+  border-radius: 8px;
+  background: var(--paper);
+}
+.splitAmounts b {
+  display: block;
+  font-size: 17px;
+}
+@media (max-width: 950px) {
+  .consoleTiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .toolbar,
+  .cases,
+  .footline {
+    padding: 13px;
+  }
+  .consoleTiles .metric {
+    padding: 14px;
+  }
+  .consoleTiles .metric .group {
+    font-size: 13px;
+  }
+}
+@media (max-width: 650px) {
+  nav {
+    gap: 12px;
+  }
+  nav button {
+    font-size: 13px;
+    padding: 0;
+  }
+  .toolbar .group {
+    width: 100%;
+  }
+  .toolbar .group > input,
+  .toolbar .group > select {
+    flex: 1;
+    min-width: 120px;
+  }
+  .consoleTiles .metric {
+    padding: 10px;
+  }
+  .consoleTiles .badge {
+    display: none;
+  }
+  .cases {
+    gap: 10px;
+  }
+}
+@media (max-width: 560px) {
+  nav {
+    gap: 5px;
+  }
+  nav button {
+    font-size: 12px;
+  }
+  .heading:has(#upload[hidden]) p {
+    max-width: none;
+  }
+  #finance .inspectable td,
+  #finance .inspectable th,
+  #orders .inspectable td,
+  #orders .inspectable th {
+    padding: 10px 12px;
+  }
+  #orders .inspectable td:first-child,
+  #orders .inspectable th:first-child,
+  #finance .inspectable td:first-child,
+  #finance .inspectable th:first-child {
+    position: sticky;
+    left: 0;
+    background: white;
+    box-shadow: 1px 0 var(--border);
+    max-width: 145px;
+  }
+  #finance .inspectable td small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+/* Shared company navigation */
+header nav {
+  gap: clamp(5px, 1.3vw, 24px);
+}
+.headingTools {
+  flex-wrap: wrap;
+  justify-content: end;
+}
+#company {
+  height: 40px;
+  max-width: min(295px, 85vw);
+}
+#companyBar,
+.invoiceLinks,
+#companyBar .group,
+.closeNav,
+.closeStatus,
+.sessionLine,
+.companyLinks .group {
+  flex-wrap: wrap;
+}
+#companyBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-left: 4px solid var(--accent);
+  padding: 14px 18px;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.companyHeading .icon {
+  color: var(--accent);
+}
+.companyHeading p,
+.companyLinks p,
+.summaryBottom p,
+.matrix p {
+  font-size: 13px;
+}
+#companyBar .outline[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--accent);
+  border-color: transparent;
+}
+.invoiceLinks {
+  gap: 2px 14px;
+  margin: 4px 0;
+}
+.invoiceLinks .link,
+.companyLinks .link {
+  font-size: 13px;
+  background: transparent;
+  padding: 3px 0;
+}
+.invoiceLinks .link:hover,
+.companyLinks .link:hover {
+  text-decoration: underline;
+}
+#detail .invoiceLinks + .kv {
+  margin-top: 6px;
+}
+#metrics .metric small {
+  display: block;
+  margin-top: 6px;
+}
+
+/* Leadership */
+.dashboard {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.dashboard.activities {
+  grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr));
+}
+.summaryPanel {
+  padding: 16px 22px 20px;
+  display: flex;
+  flex-direction: column;
+}
+.summaryPanel .flex {
+  flex-wrap: wrap;
+}
+.summaryPanel .link {
+  font-size: 13px;
+  background: transparent;
+}
+.summaryPanel .link:hover {
+  text-decoration: underline;
+}
+.summaryPanel h3 {
+  font-size: 23px;
+  margin: 9px 0 1px;
+  letter-spacing: -0.65px;
+}
+.summaryPanel .good {
+  color: #087c5e;
+}
+.stack {
+  display: flex;
+  gap: 3px;
+  height: 12px;
+  border-radius: 5px;
+  overflow: hidden;
+  margin: 19px 0 12px;
+  background: var(--paper);
+}
+.stack span {
+  background: var(--tone, #e7eaf2);
+}
+.activities .stack {
+  margin: 10px 0 5px;
+  height: 7px;
+}
+.mixRow {
+  display: grid;
+  grid-template-columns: 1.2fr 0.5fr 0.7fr 1.2fr;
+  text-align: right;
+  padding: 7px 4px;
+  color: #50576b;
+}
+.mixRow span:last-child,
+.mixRow b {
+  color: var(--ink);
+}
+.dot {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--ink);
+  font-weight: 600;
+}
+.dot::before {
+  content: '';
+  height: 9px;
+  width: 9px;
+  border-radius: 3px;
+  background: var(--tone);
+  flex: none;
+}
+.summaryBottom {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  margin-top: 10px;
+}
+.summaryBottom .pair {
+  font-size: 13px;
+  padding: 3px 0;
+}
+.summaryBottom .pair b {
+  font-size: 14px;
+}
+.economics {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.35fr;
+  margin-top: 14px;
+}
+.economics b {
+  display: block;
+  font-size: 20px;
+  letter-spacing: -0.45px;
+  overflow-wrap: anywhere;
+}
+.economics + .stack {
+  margin: 14px 0;
+}
+.serviceList {
+  display: grid;
+  grid-template-columns: 1fr 1.1fr auto;
+  gap: 9px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.serviceList b {
+  text-align: right;
+  color: var(--ink);
+  font-weight: 600;
+}
+.serviceList + .summaryBottom {
+  margin-top: 16px;
+}
+.sessionLine {
+  display: flex;
+  align-items: center;
+  gap: 5px 12px;
+  margin: 0 3px 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.sessionLine strong {
+  color: var(--ink);
+}
+.matrix .inspectable :is(td, th) {
+  padding: 13px 15px;
+}
+.matrix .inspectable td button {
+  text-align: left;
+}
+.matrix .inspectable td:first-child {
+  min-width: 150px;
+}
+.matrix .inspectable td button:hover {
+  text-decoration: underline;
+}
+
+/* The transaction list and the two matching ledger entries */
+.closeNav {
+  margin-bottom: 14px;
+}
+.closeNav .group {
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  gap: 4px;
+  background: white;
+}
+.closeNav button[aria-pressed='true'] {
+  background: var(--accent);
+  color: white;
+}
+.closeNav button {
+  padding: 8px 16px;
+}
+.closeNav .link {
+  background: transparent;
+  padding-right: 0;
+}
+.closeStatus {
+  margin: 0 0 14px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.explorerClose {
+  display: grid;
+  grid-template-columns: minmax(370px, 0.8fr) minmax(0, 1.35fr);
+}
+.txList {
+  border-right: 1px solid var(--border);
+  background: #fbfbfe;
+}
+.txList .toolbar {
+  flex-wrap: nowrap;
+  padding: 17px 18px 10px;
+}
+.txList .toolbar input {
+  flex: 1;
+  min-width: 0;
+}
+.txCount {
+  padding: 0 18px 10px;
+  font-size: 13px;
+  color: var(--muted);
+  min-height: 38px;
+}
+.txCount .square {
+  width: 28px;
+  height: 28px;
+}
+.txRow {
+  display: block;
+  width: 100%;
+  padding: 13px 20px;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  text-align: left;
+}
+.txRow strong,
+.txRow b {
+  font-size: 15px;
+  font-weight: 600;
+}
+.txRow small {
+  display: block;
+  margin-top: 3px;
+  font-weight: 500;
+}
+.txRow[aria-pressed='true'] {
+  background: var(--tint);
+  color: #4938cd;
+  box-shadow: inset 4px 0 var(--accent);
+}
+.txDetail {
+  padding: 24px 28px;
+  min-width: 0;
+}
+.txDetail h2 {
+  font-size: 21px;
+}
+.txDetail .obligation {
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 18px;
+  margin: 12px 0 16px;
+}
+.trade {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 14px;
+  align-items: center;
+}
+.party {
+  display: block;
+  padding: 16px;
+  text-align: left;
+  background: #f6f6fe;
+  border: 1px solid #e5e3fd;
+  border-radius: 12px;
+}
+.party:last-child {
+  background: #f1f9f8;
+  border-color: #d5eeeb;
+}
+.party small {
+  color: var(--accent);
+  font-weight: 700;
+}
+.party:last-child small {
+  color: #087861;
+}
+.party b {
+  display: block;
+  font-size: 18px;
+  margin: 4px 0;
+  letter-spacing: -0.4px;
+}
+.party span {
+  color: #51596d;
+  font-size: 13px;
+}
+.tradeArrow {
+  display: grid;
+  justify-items: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+.tradeArrow .icon {
+  width: 25px;
+  height: 25px;
+}
+.journalStory {
+  margin: 20px 0 12px;
+}
+.txDetail summary {
+  color: var(--accent);
+  font-size: 13px;
+}
+.companyLinks {
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  margin-top: 10px;
+}
+.companyLinks .group {
+  margin-top: 12px;
+}
+.companyLinks .link {
+  min-width: 75px;
+}
+.txDetail,
+.txRow,
+.party,
+#companyBar,
+.summaryPanel {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1250px) {
+  header nav {
+    gap: 6px;
+  }
+  header .wrap {
+    gap: 2%;
+  }
+}
+@media (max-width: 960px) {
+  .dashboard:not(.activities) {
+    grid-template-columns: 1fr;
+  }
+  .summaryPanel,
+  .txDetail {
+    padding: 16px;
+  }
+  .party {
+    padding: 11px;
+  }
+  .trade {
+    gap: 7px;
+  }
+  header nav {
+    gap: 2px;
+  }
+  header nav button {
+    font-size: 13px;
+  }
+}
+@media (max-width: 820px) {
+  .explorerClose {
+    display: flex;
+    flex-direction: column;
+  }
+  .txList {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .txItems {
+    max-height: 158px;
+    overflow: auto;
+  }
+  .txRow {
+    padding: 10px 16px;
+  }
+  .txDetail {
+    scroll-margin: 8px;
+  }
+}
+@media (max-width: 650px) {
+  header nav {
+    flex-wrap: wrap;
+    height: auto;
+    padding-top: 7px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
+  header nav button {
+    height: 36px;
+  }
+  .heading > div.headingTools {
+    flex-basis: 100%;
+    justify-content: space-between;
+  }
+  .heading .headingTools:has(#company[hidden]) {
+    flex-basis: auto;
+    flex-grow: 0;
+  }
+  .heading:has(#company:not([hidden])) p {
+    max-width: none;
+  }
+  .headingTools #company {
+    max-width: 54vw;
+  }
+  .closeNav .group {
+    width: 100%;
+  }
+  .closeNav .group button {
+    flex: 1;
+    padding: 7px 4px;
+    font-size: 12px;
+    white-space: normal;
+  }
+  .closeNav .link {
+    padding: 2px;
+  }
+  #companyBar {
+    padding: 12px;
+  }
+  #companyBar .group {
+    gap: 5px;
+  }
+  #companyBar .outline {
+    font-size: 12px;
+    padding-inline: 7px;
+  }
+  .mixRow {
+    font-size: 12px;
+    gap: 5px;
+    padding-inline: 0;
+  }
+  .serviceList {
+    font-size: 12px;
+    gap: 7px;
+  }
+  .dot {
+    gap: 5px;
+  }
+  .economics b {
+    font-size: 16px;
+  }
+  .summaryPanel h2 {
+    font-size: 16px;
+  }
+  .txList .toolbar select {
+    flex: 0 1 auto;
+  }
+  .txList .toolbar input {
+    width: 110px;
+  }
+  .party b {
+    font-size: 15px;
+  }
+  .tradeArrow {
+    font-size: 11px;
+  }
+  .companyLinks .link {
+    min-width: 56px;
+  }
+  .matrix .inspectable :is(td, th):first-child {
+    position: sticky;
+    left: 0;
+    background: white;
+    box-shadow: 1px 0 var(--border);
+    max-width: 138px;
+    min-width: 125px;
+    padding-inline: 10px;
+  }
+  .matrix .inspectable td:first-child button {
+    white-space: normal;
+  }
+}
+#leadership,
+#close,
+#finance,
+#orders,
+#uploads,
+#review {
+  scroll-margin-top: 100vh;
+}
+#content .invoiceLinks {
+  margin-top: 0;
+  margin-bottom: 12px;
+}
+.tracePane .invoiceLinks {
+  margin: 8px 22px;
+}
+.focusedBill {
+  flex-wrap: wrap;
+  padding: 8px 18px;
+  background: var(--tint);
+}
+.focusedBill span {
+  margin-right: auto;
+  font-weight: 600;
+}
+.focusedBill .link {
+  background: transparent;
+}
+.partnerFilter {
+  margin: 0 18px 10px;
+  width: calc(100% - 36px);
+}

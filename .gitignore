@@ -9,3 +9,21 @@ data/
 __pycache__/
 *.pyc
 
+.pytest_cache/
+.ruff_cache/
+output*/
+traces/
+credentials*.json
+*service-account*.json
+*.pem
+
+# Workshop data archives (confidential)
+lenskart-0-day-close-*.zip
+lenskart-0-day-close-*/
+*.duckdb
+*.duckdb.wal
+
+# Local evaluation outputs and workshop-specific checks
+/evals/*.json
+/evals/comparison.html
+/order_close/verify.py

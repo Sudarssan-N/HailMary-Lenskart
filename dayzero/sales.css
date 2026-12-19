@@ -1,0 +1,190 @@
+#lookup {
+  height: 41px;
+  background: white;
+  padding-right: 2px;
+}
+#lookup input {
+  width: 190px;
+}
+.sheet .toolbar {
+  gap: 12px;
+}
+.sheet .toolbar .group {
+  gap: 10px;
+}
+.sheet .toolbar select {
+  max-width: 240px;
+}
+.sheet :is(th, td) {
+  padding: 13px 15px;
+}
+.sheet .inspectable td {
+  max-width: 250px;
+}
+.sheet td button {
+  text-align: left;
+}
+.sheet td button:hover {
+  text-decoration: underline;
+}
+.sheet .inspectable td:first-child small {
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.sheet td small {
+  font-size: 12px;
+}
+.sheet .inspectable td .icon {
+  width: 15px;
+}
+.sheet tr:focus-within {
+  background: var(--tint);
+}
+#workspace .cases .group {
+  flex-wrap: wrap;
+}
+.monthRow,
+.reasonRow {
+  display: grid;
+  align-items: center;
+  text-align: right;
+  padding: 9px 5px;
+  font-size: 14px;
+  width: 100%;
+  font-weight: 500;
+}
+.monthRow {
+  grid-template-columns: 1.1fr 1fr 1fr 1fr 0.8fr;
+}
+.monthRow :first-child,
+.reasonRow :first-child {
+  text-align: left;
+}
+.monthRow .good {
+  font-weight: 700;
+}
+.monthLabels {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 10px;
+}
+.reasonRow {
+  grid-template-columns: 1.2fr 1fr 0.38fr;
+  gap: 14px;
+  font-size: 13px;
+  white-space: normal;
+}
+.reasonRow:first-of-type {
+  margin-top: 15px;
+}
+.track {
+  height: 10px;
+  border-radius: 4px;
+  background: var(--paper);
+  overflow: hidden;
+}
+.track span {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--accent);
+}
+.summaryPanel > p {
+  font-size: 13px;
+}
+.summaryPanel > .link {
+  padding-bottom: 0;
+}
+#content .trail > section {
+  margin: 17px 0;
+  border-top: 1px solid var(--border);
+}
+#content .trail h3 {
+  margin: 14px 0 7px;
+}
+#content .trail .pair b {
+  white-space: nowrap;
+}
+#content > h2 {
+  display: block;
+}
+#content small,
+#content .link {
+  overflow-wrap: anywhere;
+}
+dialog {
+  width: min(640px, 94vw);
+}
+#content .feedTable td {
+  padding: 8px;
+  white-space: normal;
+}
+#content .feedTable {
+  margin-top: 10px;
+}
+@media (max-width: 1000px) {
+  .monthRow,
+  .reasonRow {
+    font-size: 13px;
+  }
+}
+@media (max-width: 650px) {
+  #lookup {
+    width: 100%;
+    margin-top: 8px;
+  }
+  #lookup input {
+    flex: 1;
+  }
+  .monthRow {
+    font-size: 12px;
+    gap: 4px;
+    padding: 9px 0;
+  }
+  .reasonRow {
+    grid-template-columns: 1.4fr 1fr 0.4fr;
+    gap: 5px;
+  }
+  .sheet .toolbar select {
+    max-width: 100%;
+  }
+  .sheet .inspectable :is(td, th):first-child {
+    position: sticky;
+    left: 0;
+    background: white;
+    max-width: 158px;
+    box-shadow: 1px 0 var(--border);
+    z-index: 1;
+  }
+  .sheet .inspectable td button {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .sheet :is(td, th) {
+    padding: 11px 9px;
+  }
+  .sheet .inspectable td {
+    max-width: 175px;
+  }
+  .activities {
+    grid-template-columns: 1fr;
+  }
+}
+
+.sheet + .sheet {
+  margin-top: 16px;
+}
+.sheet .toolbar input {
+  width: 215px;
+}
+@media (max-width: 650px) {
+  .heading > div {
+    flex-basis: 100%;
+  }
+  .heading p {
+    max-width: none;
+  }
+  #lookup {
+    flex-basis: 100%;
+  }
+}

@@ -1,0 +1,525 @@
+body {
+  padding-bottom: 76px;
+}
+#guideDock {
+  position: fixed;
+  z-index: 5;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(560px, 94vw);
+}
+#guide {
+  background: white;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+#guideDock #guide {
+  border-radius: 20px;
+  border: 1px solid #c3bbfd;
+  max-height: min(590px, 82dvh);
+  box-shadow:
+    0 8px 32px #21106024,
+    0 2px 8px #31206311,
+    0 0 0 4px #f5f4ffb8;
+}
+#guideDock #guide:focus-within {
+  border-color: var(--accent);
+}
+#askForm {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 9px 10px 9px 17px;
+}
+#askForm label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent);
+  font-weight: 700;
+}
+#askForm label .icon,
+.guideHead h2 .icon {
+  width: 21px;
+  height: 21px;
+  color: var(--accent);
+}
+#askForm input {
+  flex: 1;
+  padding: 6px 0;
+  border: none;
+  outline: none;
+  background: transparent;
+}
+#askForm input::placeholder {
+  color: var(--muted);
+}
+#askForm button {
+  color: white;
+  background: var(--accent);
+  width: 35px;
+  height: 35px;
+  border-radius: 12px;
+}
+#askForm button:hover {
+  background: #4832da;
+}
+#askForm kbd {
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  border: 1px solid var(--border);
+  padding: 2px 6px;
+  border-radius: 5px;
+}
+#conversation {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+#conversation:not([hidden]) + form {
+  border-top: 1px solid var(--border);
+}
+#conversation:not([hidden]) + form label,
+#conversation:not([hidden]) + form kbd {
+  display: none;
+}
+.guideHead {
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.guideHead button {
+  padding: 5px;
+  color: var(--muted);
+}
+#messages {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 16px;
+  flex: 1 1 auto;
+  line-height: 1.52;
+}
+#messages > div {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  width: fit-content;
+}
+#messages > div + div {
+  margin-top: 13px;
+}
+.question {
+  background: var(--accent);
+  color: white;
+  padding: 9px 13px;
+  border-radius: 14px 14px 3px 14px;
+  margin-left: auto;
+  max-width: 90%;
+}
+.reply {
+  background: #f4f5fa;
+  border-radius: 3px 14px 14px;
+  padding: 12px 14px;
+}
+.hit {
+  width: 100%;
+  justify-content: space-between;
+  text-align: left;
+  white-space: normal;
+  border: 1px solid var(--border);
+  margin-top: 6px;
+}
+.hit small {
+  display: block;
+  font-weight: 500;
+}
+#suggestions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 0 15px 13px;
+}
+#suggestions button {
+  height: auto;
+  padding: 6px 10px;
+  border-radius: 20px;
+  color: var(--accent);
+  font-size: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#cloudOption {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 12px;
+  padding: 0 15px 10px;
+}
+#cloudOption input {
+  accent-color: var(--accent);
+}
+#chatCost {
+  margin-left: auto;
+}
+#guideFilter {
+  color: var(--accent);
+}
+.filters:has(#guideFilter:not([hidden])) {
+  flex-wrap: wrap;
+}
+
+dialog.trace {
+  width: min(1110px, 96vw);
+  overflow: hidden;
+}
+.trace #content {
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(325px, 34%);
+  height: min(720px, 90dvh - 60px);
+}
+.tracePane {
+  overflow: auto;
+  overscroll-behavior: contain;
+  background:
+    radial-gradient(#dce0ed 0.8px, transparent 1px) 0 0/17px 17px,
+    #f9faff;
+  position: relative;
+}
+.trace #guide {
+  border-left: 1px solid var(--border);
+}
+.trace #askForm {
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  margin: 0 14px 15px;
+  padding: 6px 7px 6px 13px;
+}
+.trace #askForm:focus-within {
+  border-color: var(--accent);
+}
+.traceTop {
+  background: white;
+  padding: 15px 24px;
+  border-bottom: 1px solid var(--border);
+}
+.traceTop p,
+.flowCard p,
+.flowSubtitle {
+  margin: 2px 0 0;
+  font-size: 13px;
+}
+.tree {
+  padding: 20px 22px;
+  --wire: #b9bfd9;
+  --gap: 24px;
+}
+.flowCard {
+  position: relative;
+  background: white;
+  border: 1px solid var(--border);
+  padding: 12px 15px;
+  border-radius: 12px;
+  box-shadow: 0 2px 6px #262a5708;
+}
+.flowCard.spotlight {
+  border-color: var(--tone);
+  box-shadow: 0 0 0 3px var(--wash);
+}
+button.flowCard {
+  display: block;
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+  font-weight: 400;
+}
+button.flowCard:hover:not(:disabled) {
+  border-color: var(--tone);
+  background: white;
+  color: var(--ink);
+  box-shadow: 0 0 0 3px var(--wash);
+}
+.flowSubtitle {
+  display: block;
+  color: var(--muted);
+}
+.flowCard .group {
+  gap: 11px;
+}
+.flowCard .tag {
+  margin-left: auto;
+}
+.flowCard .badge {
+  flex: none;
+}
+.flowCard .pair {
+  font-size: 13px;
+}
+.flowCard > .pair:nth-child(2) {
+  border-top: 1px solid var(--border);
+  margin-top: 10px;
+  padding-top: 9px;
+}
+.flowCard summary {
+  padding: 6px 0 0 41px;
+  font-size: 13px;
+  color: var(--accent);
+}
+.flowCard .resolution {
+  margin-top: 7px;
+  padding-top: 9px;
+  border-top: 1px solid var(--border);
+  color: #454e66;
+}
+.tree > .flowCard {
+  max-width: 455px;
+  margin: auto;
+}
+.tree > * + * {
+  margin-top: var(--gap) !important;
+}
+.tree > .flowCard + .flowCard::before,
+.branches::before,
+.branches + .flowCard::before {
+  content: '';
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  width: 2px;
+  background: var(--wire);
+  height: var(--gap);
+  transform: translateX(-50%);
+}
+.tree > .flowCard + .flowCard::after,
+.branches + .flowCard::after {
+  content: '';
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  border: 5px solid transparent;
+  border-top: 6px solid #959ebc;
+}
+.branches {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+.branch {
+  position: relative;
+  display: grid;
+}
+.branch:only-child {
+  grid-column: 1/-1;
+  width: min(100%, 455px);
+  margin: auto;
+}
+.branch:not(:only-child)::before,
+.branch:not(:only-child)::after {
+  content: '';
+  position: absolute;
+  height: 12px;
+  width: calc(50% + 10px);
+  border: solid var(--wire);
+  border-width: 2px 0 0 2px;
+  border-radius: 9px 0 0;
+  bottom: 100%;
+  left: 50%;
+}
+.branch:not(:only-child)::after {
+  top: 100%;
+  bottom: auto;
+  transform: scaleY(-1);
+}
+.branch:nth-child(even)::before,
+.branch:nth-child(even)::after {
+  left: auto;
+  right: 50%;
+  border-width: 2px 2px 0 0;
+  border-radius: 0 9px 0 0;
+}
+.branches:has(.branch:nth-child(2)) {
+  margin-block: calc(var(--gap) + 12px) !important;
+}
+.branches:has(.branch:nth-child(2))::before {
+  bottom: calc(100% + 12px);
+}
+.branches:has(.branch:nth-child(3)) {
+  display: flex;
+  flex-direction: column;
+  padding-left: 18px;
+  border-left: 2px solid var(--wire);
+  margin: var(--gap) 0 !important;
+}
+.branches:has(.branch:nth-child(3))::before {
+  bottom: 100%;
+}
+.branches:has(.branch:nth-child(3)) .branch::before {
+  top: 50%;
+  left: -18px;
+  width: 18px;
+  height: 0;
+  border: 0;
+  border-top: 2px solid var(--wire);
+}
+.branches:has(.branch:nth-child(3)) .branch::after {
+  display: none;
+}
+.traceExtra {
+  background: white;
+  padding: 10px 23px 20px;
+  border-top: 1px solid var(--border);
+}
+.traceExtra > details {
+  border-bottom: 1px solid var(--border);
+  padding: 2px 0;
+}
+.traceExtra > .group {
+  margin-top: 14px;
+  flex-wrap: wrap;
+}
+@media (max-width: 850px) {
+  .trace #content {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(0, 1fr) min(34dvh, 275px);
+  }
+  .trace #guide {
+    border-top: 1px solid var(--border);
+  }
+  .trace .guideHead {
+    display: none;
+  }
+  .trace #messages {
+    padding: 10px;
+  }
+  .trace #suggestions {
+    padding: 0 10px 7px;
+  }
+  .trace #askForm {
+    margin: 0 9px 8px;
+  }
+}
+@media (max-width: 600px) {
+  #askForm label span,
+  #askForm kbd {
+    display: none;
+  }
+  #askForm input {
+    font-size: 16px;
+  }
+  .branches:has(.branch:nth-child(2)) {
+    display: flex;
+    flex-direction: column;
+    margin: var(--gap) 0 !important;
+    padding-left: 14px;
+    border-left: 2px solid var(--wire);
+  }
+  .branches:has(.branch:nth-child(2))::before {
+    bottom: 100%;
+  }
+  .branches:has(.branch:nth-child(2)) .branch::before {
+    top: 50%;
+    left: -14px;
+    width: 14px;
+    height: 0;
+    border: 0;
+    border-top: 2px solid var(--wire);
+  }
+  .branches:has(.branch:nth-child(2)) .branch::after {
+    display: none;
+  }
+  .flowCard {
+    padding: 10px;
+  }
+  .flowCard .group {
+    gap: 7px;
+  }
+  .hit {
+    flex-wrap: wrap;
+  }
+}
+.traceTop.spotlight {
+  background: var(--tint);
+}
+.trace .flowCard .group > .flowText {
+  min-width: 0;
+}
+.trace .flowCard .pair b {
+  min-width: 0;
+}
+@media (max-width: 850px) {
+  .tree {
+    --gap: 16px;
+    padding: 12px;
+  }
+  .traceTop {
+    padding: 9px 15px;
+  }
+  .tree > .flowCard {
+    padding: 8px 12px;
+  }
+  .tree > .flowCard .group .badge {
+    width: 26px;
+    height: 26px;
+  }
+  .tree > .flowCard::after {
+    border-width: 4px !important;
+  }
+  .trace .reply {
+    font-size: 13px;
+    padding: 9px 11px;
+  }
+}
+@media (min-width: 601px) and (max-width: 850px) {
+  .traceTop > div {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .tree > .flowCard {
+    max-width: 520px;
+  }
+  .tree > .flowCard .group > .flowText {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+  .tree > .flowCard .group strong {
+    flex-shrink: 0;
+  }
+}
+@media (max-height: 630px) and (max-width: 850px) {
+  .trace #suggestions {
+    display: none;
+  }
+  .trace #content {
+    grid-template-rows: minmax(0, 1fr) min(40dvh, 210px);
+  }
+}
+
+/* Keep transaction and queue controls clear while the assistant is idle. */
+#guideDock.compact:has(#conversation[hidden]):not(:focus-within) {
+  left: auto;
+  right: 20px;
+  transform: none;
+  width: auto;
+}
+#guideDock.compact:has(#conversation[hidden]):not(:focus-within) #askForm {
+  padding: 12px 16px;
+}
+#guideDock.compact:has(#conversation[hidden]):not(:focus-within) label {
+  cursor: pointer;
+}
+#guideDock.compact:has(#conversation[hidden]):not(:focus-within) #ask {
+  position: absolute;
+  width: 1px;
+  opacity: 0;
+}
+#guideDock.compact:has(#conversation[hidden]):not(:focus-within) :is(kbd, #askForm button) {
+  display: none;
+}
