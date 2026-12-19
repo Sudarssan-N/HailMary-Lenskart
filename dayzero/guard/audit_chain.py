@@ -48,9 +48,33 @@ def verify_chain(db, expected_head):
     )
 
 
-def verify_ledger(db, expected_head, export):
+def verify_commitments(db, *, drill=False):
+    """Match the PR and GRN consumption ledger to the paid invoices, including gross."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='commitments'").fetchone():
+        # Pre-procurement sandboxes have neither of these input fields.
+        return not db.execute("""SELECT 1 FROM orders WHERE json_extract(body,'$.pr_id') IS NOT NULL
+                                UNION ALL SELECT 1 FROM invoices
+                                WHERE json_extract(body,'$.receipt_id') IS NOT NULL LIMIT 1""").fetchone()
+    expected = {
+        key: (pr, receipt, gross)
+        for key, pr, receipt, gross in db.execute("""
+            SELECT p.invoice_id,json_extract(o.body,'$.pr_id'),
+                   json_extract(i.body,'$.receipt_id'),json_extract(i.body,'$.gross_paise')
+            FROM simulated_payments p JOIN invoices i ON p.invoice_id=i.id
+            JOIN orders o ON o.id=json_extract(i.body,'$.po_id')
+        """)
+        if pr or receipt
+    }
+    # A drill imports earlier commitments without importing prior decisions.
+    sql = "SELECT invoice_id,pr_id,receipt_id,gross FROM commitments"
+    if drill:
+        sql += " WHERE invoice_id IN (SELECT invoice_id FROM decisions)"
+    return expected == {key: (pr, receipt, gross) for key, pr, receipt, gross in db.execute(sql)}
+
+
+def verify_ledger(db, expected_head, export, *, drill=False):
     """Check recorded decisions, exported rows, payment instructions and quantities."""
-    if not verify_chain(db, expected_head):
+    if not verify_chain(db, expected_head) or not verify_commitments(db, drill=drill):
         return False
     payments = dict(db.execute("SELECT invoice_id,body FROM simulated_payments"))
     allocations = {(i, n, p): q for i, n, p, q in db.execute("SELECT * FROM line_allocations")}

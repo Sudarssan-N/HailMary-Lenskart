@@ -7,6 +7,8 @@ from urllib.parse import parse_qsl
 
 import duckdb
 
+from evals.order_sample import evaluate
+
 PAGE_SIZE = 20
 
 
@@ -22,6 +24,7 @@ class Orders:
         self.summary = json.loads((folder / "summary.json").read_text())
         self.daily = json.loads((folder / "daily.json").read_text())
         with self.connect() as db:
+            self.summary["source_sample"] = evaluate(db, self.summary.get("archive_sha256"))
             counts = db.execute("""SELECT count(*), count(*) FILTER(status='CLOSED'),
                                    count(*) FILTER(status='PENDING'), count(*) FILTER(status='EXCEPTION')
                                    FROM orders""").fetchone()
@@ -73,6 +76,9 @@ class Orders:
             columns = "order_id,business_date,channel,status,evidence_type,due,errors,gaps"
             clauses, params = [], []
             allowed = {"status", "channel", "business_date", "evidence_type", "order_id"}
+            trend = enhanced and args.get("view") == "trend"
+            if trend:
+                del args["view"]
             if enhanced:
                 allowed.add("store")
                 if args.get("status") == "OPEN":
@@ -106,6 +112,17 @@ class Orders:
                 raise ValueError("Unknown filter")
             clauses.extend(f"{key}=?" for key in args)
             params.extend(args.values())
+            if trend:
+                where = " AND ".join(clauses) or "TRUE"
+                return rows(
+                    db,
+                    f"""SELECT business_date, count(*) AS orders,
+                             count(*) FILTER(status='CLOSED') AS closed,
+                             count(*) FILTER(status='PENDING') AS pending,
+                             count(*) FILTER(status='EXCEPTION') AS exceptions
+                             FROM orders WHERE {where} GROUP BY business_date ORDER BY business_date""",
+                    params,
+                )
             return self._page(
                 db,
                 "orders",

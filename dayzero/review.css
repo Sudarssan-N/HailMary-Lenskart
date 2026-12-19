@@ -235,7 +235,7 @@ button.primary:hover:not(:disabled) {
     0 1px 2px #212e5604;
   overflow: hidden;
 }
-#metrics,
+:is(#metrics, #sales-metrics),
 .grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -329,7 +329,7 @@ aside {
   flex: 1;
   min-height: 350px;
 }
-#map {
+:is(#map, #sales-map) {
   width: 100%;
   height: 100%;
   position: absolute;
@@ -338,7 +338,7 @@ aside {
   cursor: grab;
   user-select: none;
 }
-#map:active {
+:is(#map, #sales-map):active {
   cursor: grabbing;
 }
 .node {
@@ -358,7 +358,7 @@ aside {
   pointer-events: none;
 }
 .tools,
-#paging:not(:empty) {
+:is(#paging, #sales-paging):not(:empty) {
   position: absolute;
   bottom: 14px;
   background: white;
@@ -371,7 +371,7 @@ aside {
   left: 16px;
 }
 .tools button,
-#paging button {
+:is(#paging, #sales-paging) button {
   height: 32px;
   padding: 0 9px;
   font-size: 12px;
@@ -380,7 +380,7 @@ aside {
   border-left: 1px solid var(--border);
   border-radius: 0 8px 8px 0;
 }
-#paging {
+:is(#paging, #sales-paging) {
   right: 16px;
   font-size: 12px;
 }
@@ -404,16 +404,16 @@ aside .square {
   height: 28px;
   width: 28px;
 }
-#detail {
+:is(#detail, #sales-detail) {
   height: clamp(355px, 28vw, 420px);
   overflow: auto;
   padding: 18px 21px;
   overflow-wrap: anywhere;
 }
-.expanded #detail {
+.expanded :is(#detail, #sales-detail) {
   height: calc(100vh - 86px);
 }
-#detail h3 {
+:is(#detail, #sales-detail) h3 {
   font-size: 21px;
   line-height: 1.25;
   letter-spacing: -0.55px;
@@ -489,7 +489,7 @@ aside .square {
 .full {
   width: 100%;
 }
-#detail > .outline {
+:is(#detail, #sales-detail) > .outline {
   height: 36px;
   margin-top: 12px;
 }
@@ -694,7 +694,7 @@ pre {
   .spark {
     right: 12px;
   }
-  #metrics {
+  :is(#metrics, #sales-metrics) {
     gap: 11px;
   }
   nav {
@@ -712,14 +712,14 @@ pre {
     border: 0;
     border-top: 1px solid var(--border);
   }
-  #detail {
+  :is(#detail, #sales-detail) {
     height: auto;
   }
   .expanded .explorer {
     overflow: auto;
     display: block;
   }
-  .expanded #detail {
+  .expanded :is(#detail, #sales-detail) {
     height: auto;
   }
   .expanded .canvas {
@@ -757,7 +757,7 @@ pre {
     font-size: 13px;
     gap: 6px;
   }
-  #metrics {
+  :is(#metrics, #sales-metrics) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .metric b {
@@ -817,7 +817,7 @@ pre {
   nav .icon {
     display: none;
   }
-  #scope {
+  :is(#scope, #sales-scope) {
     font-size: 12px;
     width: 110px;
     padding-left: 7px;
@@ -865,7 +865,7 @@ pre {
   .pair {
     font-size: 13px;
   }
-  #metrics {
+  :is(#metrics, #sales-metrics) {
     gap: 9px;
   }
   .expanded .canvas {
@@ -933,7 +933,7 @@ dialog.bill #content {
 #billFields .focus {
   color: var(--accent);
 }
-#detail .link {
+:is(#detail, #sales-detail) .link {
   overflow-wrap: anywhere;
 }
 .status .icon:last-child {
@@ -963,19 +963,19 @@ dialog > .bar {
   background: white;
 }
 
-#usage {
+:is(#usage, #sales-usage) {
   margin: -4px 0 14px;
   color: var(--muted);
   font-size: 13px;
 }
-#usage, #usage .group {
+:is(#usage, #sales-usage), :is(#usage, #sales-usage) .group {
   flex-wrap: wrap;
 }
-#usage strong { color: var(--ink); }
-#usage .icon { color: var(--accent); }
-#usage .link {
+:is(#usage, #sales-usage) strong { color: var(--ink); }
+:is(#usage, #sales-usage) .icon { color: var(--accent); }
+:is(#usage, #sales-usage) .link {
   margin: 0;
   padding: 4px 7px;
   font-size: inherit;
 }
-#usage .link[aria-pressed=true] { background: var(--tint); text-decoration: underline; }
+:is(#usage, #sales-usage) .link[aria-pressed=true] { background: var(--tint); text-decoration: underline; }

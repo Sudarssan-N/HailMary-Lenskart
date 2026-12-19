@@ -298,10 +298,10 @@ header nav {
 .companyLinks .link:hover {
   text-decoration: underline;
 }
-#detail .invoiceLinks + .kv {
+:is(#detail, #sales-detail) .invoiceLinks + .kv {
   margin-top: 6px;
 }
-#metrics .metric small {
+:is(#metrics, #sales-metrics) .metric small {
   display: block;
   margin-top: 6px;
 }
@@ -780,3 +780,33 @@ header nav {
   margin: 0 18px 10px;
   width: calc(100% - 36px);
 }
+
+.feedbackForm {
+  padding: 12px;
+  margin: 10px 0;
+  background: #f6f7fc;
+  border-radius: 12px;
+}
+.feedbackForm textarea, .feedbackForm select, .groupPreview + .controls input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.feedbackForm textarea {
+  margin: 10px 0;
+  resize: vertical;
+  border: 1px solid #ccd1e1;
+  border-radius: 8px;
+  padding: 10px;
+  font: inherit;
+}
+.feedbackForm small, .groupPreview small {
+  margin-top: 10px;
+  display: block;
+}
+.groupPreview .scroll {
+  max-height: 30vh;
+  overflow: auto;
+  margin-top: 12px;
+}
+#content select.full { width: 100%; max-width: 100%; }
+.feedbackForm + .error { margin: 4px 0; }

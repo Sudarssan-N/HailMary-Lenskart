@@ -99,12 +99,13 @@ class Router:
         self.tokens = 0
         self.disabled = False
         self.textract = None
+        self.guide_enabled = False
         self.ocr_disabled = False
         self.cache = {}
         self.events = Counter()
 
     @classmethod
-    def aws_only(cls):
+    def aws_only(cls, *, guide_only=False):
         try:
             limit = Decimal(os.getenv("DAYZERO_BUDGET_USD", "0.50"))
         except ArithmeticError as exc:
@@ -114,6 +115,10 @@ class Router:
         profile = os.getenv("DAYZERO_AWS_PROFILE") or "vision-hack-mfa"
         draft, verify = Bedrock(aws.MICRO), Bedrock(aws.LITE)
         router = cls(draft, verify, limit=limit, reserve=Decimal("0.001"), rates=aws.RATES)
+        router.guide_enabled = True
+        if guide_only:
+            # The ZIP assistant creates its Bedrock client only after a submitted opt-in question.
+            return router
         try:
             draft.client = verify.client = aws.client("bedrock-runtime", profile)
             router.textract = aws.client("textract", profile)

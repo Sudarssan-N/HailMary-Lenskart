@@ -4,6 +4,7 @@ import json
 
 TEAMS = {
     "Treasury": ("BANK_", "SENDER_", "FICTITIOUS_", "PROMPT_", "SPLIT_", "APPROVAL_"),
+    "Purchasing": ("PR_",),
     "Tax": ("GST", "ITC_", "EINVOICE_", "HSN_", "IRP_", "TAX_"),
     "Receiving": ("GRN_", "QTY_", "PO_BALANCE", "UOM_"),
 }

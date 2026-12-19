@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
-<title>Day Zero · Invoice review</title>
-<style>__review.css____console.css____guide.css__</style>
+<title>Day Zero · Finance close</title>
+<style>__review.css____console.css____guide.css____sales.css__</style>
 </head>
 <body>
 __icons.svg__
@@ -16,21 +16,40 @@ __icons.svg__
     <path fill="#5139ec" d="M1 10 18 1 35 10 18 20Z"/>
     <path fill="#fff" d="M11 10 18 6 25 10 18 14Z"/>
   </svg>Day Zero</div>
-  <nav>
-    <button data-view="leadership" data-icon="layout-dashboard">Leadership</button>
-    <button data-view="review" data-icon="receipt-text" aria-current="page">Invoice review</button>
+  <div class="group" id="workflows" role="group" aria-label="Close workspace" hidden>
+    <button id="overviewTab" data-icon="layout-dashboard">Overview</button>
+    <button id="salesTab" data-icon="landmark">Order close</button>
+    <button id="buyerTab" data-icon="clipboard-list">Procurement<span id="buyerCode" hidden></span></button>
+  </div>
+  <button id="source" class="status" data-icon="files" hidden>Lenskart ZIP</button>
+  <button id="status" data-icon="cloud" class="status">Batch details</button>
+</div>
+<div class="wrap" id="sectionNav">
+  <nav id="buyerNav" aria-label="Procurement">
+    <button data-view="leadership" data-icon="layout-dashboard">Summary</button>
+    <button data-view="review" data-icon="receipt-text" aria-current="page">Bills</button>
     <button data-view="uploads" data-icon="files">Uploads<span id="uploadCount" hidden></span></button>
     <button data-view="close" data-icon="arrow-left-right">Intercompany</button>
     <button data-view="finance" data-icon="shield-check">Finance</button>
-    <button data-view="orders" data-icon="landmark" hidden>Order close</button>
   </nav>
-  <button id="status" data-icon="cloud" class="status">Batch details</button>
+  <nav id="salesNav" aria-label="Order close" hidden>
+    <button data-page="orders" data-icon="receipt-text">Sales invoices</button>
+    <button data-page="stores" data-icon="store">Store matrix</button>
+    <button data-page="settlements" data-icon="landmark">Settlements</button>
+    <button data-page="finance" data-icon="shield-check">Finance</button>
+  </nav>
 </div></header>
 <main class="wrap">
   <div class="flex heading"><div><h1 id="heading">Invoice review</h1><p id="subtitle"></p></div>
-    <div class="group headingTools"><select id="company" aria-label="Filter by company" hidden></select>
+    <form class="search" id="lookup" hidden data-icon="search">
+      <input id="term" type="search" required maxlength="80" aria-label="Order, invoice or bill ID" placeholder="Order, invoice or bill ID">
+      <button aria-label="Find order" data-icon="arrow-right"></button>
+    </form>
+    <div class="group headingTools" id="buyerTools"><select id="company" aria-label="Filter by company" hidden></select>
     <button id="upload" class="primary" data-icon="upload">Upload bill</button></div>
   </div>
+  <div id="workspace" hidden></div>
+  <div id="procurement" hidden>
   <div id="companyBar" class="card" hidden></div>
   <section id="leadership" hidden></section>
   <div id="review">
@@ -60,7 +79,7 @@ __icons.svg__
         <h2>Invoices <span class="count" id="count"></span></h2>
         <div class="group filters">
           <button id="guideFilter" class="outline" hidden data-icon="x">Clear chat filter</button>
-          <label class="search" data-icon="search"><input id="search" type="search" placeholder="Search invoice, vendor, PO…" aria-label="Search invoice, vendor, PO or reason"></label>
+          <label class="search" data-icon="search"><input id="search" type="search" placeholder="Search bill, PR, PO, GRN…" aria-label="Search invoice, vendor, PO or reason"></label>
           <select id="action" aria-label="Filter by decision"><option value="all">All decisions</option><option value="HOLD">On hold</option><option value="ASK">Needs input</option><option value="PAY">Eligible to pay</option><option value="docs">With files</option></select>
         </div>
       </div>
@@ -71,14 +90,35 @@ __icons.svg__
   <section id="uploads" hidden></section>
   <section id="close" hidden></section>
   <section id="finance" hidden></section>
-  <section id="orders" hidden></section>
+  </div>
   <footer id="footer"></footer>
 </main>
+<template id="graphTemplate">
+    <section class="card explorer" id="sales-explorer">
+      <div class="mapcol">
+        <div class="flex bar">
+          <h2 data-icon="git-fork">Relationship map</h2>
+          <div class="group">
+            <select id="sales-scope" aria-label="Relationship scope"><option value="invoice">Invoice links</option><option value="store">Store network</option></select>
+            <button id="sales-expand" class="square" data-icon="maximize" aria-label="Expand map" title="Expand map"></button>
+          </div>
+        </div>
+        <div class="canvas">
+          <svg id="sales-map" role="group" aria-label="Interactive order graph"></svg>
+          <div class="tools group"><button data-icon="minus" id="sales-out" aria-label="Zoom out"></button><button id="sales-scale" title="Reset zoom">100%</button><button id="sales-in" data-icon="plus" aria-label="Zoom in"></button><button id="sales-fit" data-icon="focus" aria-label="Fit graph" title="Fit graph"></button></div>
+          <div id="sales-paging" class="group"></div>
+        </div>
+      </div>
+      <aside><div class="bar flex"><h2 id="sales-detailHeading">Invoice details</h2>
+        <div class="group"><button class="square" id="sales-prev" data-icon="chevron-left" aria-label="Previous invoice"></button><button class="square" id="sales-next" data-icon="chevron-right" aria-label="Next invoice"></button></div>
+      </div><div id="sales-detail" aria-live="polite"></div></aside>
+    </section>
+</template>
 <div id="guideDock">
-  <section id="guide" aria-label="Invoice assistant">
+  <section id="guide" aria-label="Finance assistant">
     <div id="conversation" hidden>
       <div class="guideHead flex">
-        <h2 data-icon="sparkles">Ask Day Zero</h2>
+        <div><h2 data-icon="sparkles">Ask Day Zero</h2><small id="guideCompany">All companies</small></div>
         <div class="group">
           <button id="clearGuide" title="New conversation" aria-label="New conversation" data-icon="plus"></button>
           <button id="hideGuide" title="Minimize" aria-label="Minimize assistant" data-icon="minus"></button>
@@ -86,11 +126,11 @@ __icons.svg__
       </div>
       <div id="messages" role="log" aria-label="Conversation"></div>
       <div id="suggestions"></div>
-      <label id="cloudOption" hidden><input type="checkbox" id="useMicro"> Send questions to Nova Micro <span id="chatCost"></span></label>
+      <label id="cloudOption" hidden><input type="checkbox" id="useMicro" autocomplete="off"> Send this question to Nova Micro <span id="chatCost"></span></label>
     </div>
     <form id="askForm">
       <label for="ask" data-icon="sparkles"><span>Ask Day Zero</span></label>
-      <input id="ask" autocomplete="off" maxlength="240" placeholder="Ask about a bill, vendor or decision…" aria-label="Ask about a bill, vendor or decision" aria-controls="conversation" aria-expanded="false">
+      <input id="ask" autocomplete="off" maxlength="240" placeholder="Ask about an order, bill or company…" aria-label="Ask about an order, bill or company" aria-controls="conversation" aria-expanded="false">
       <kbd>⌘ K</kbd>
       <button aria-label="Send question" data-icon="arrow-up"></button>
     </form>
@@ -105,6 +145,17 @@ __icons.svg__
 <script>__review.js__</script>
 <script>__queries.js__</script>
 <script>__guide.js__</script>
+<script>
+let sales = __UNIFIED__ ? (() => {
+__sales.js__
+__sales-map.js__
+__sales-guide.js__
+return {start, open, resume, leave, answer, owner, localPlan, detachGuide,
+  context: () => traceDetail || assistantOrder || graph?.detail,
+  tracing: () => !!traceDetail, clear: () => { assistantOrder = null; }};
+})() : null;
+</script>
+<script>__workspace.js__</script>
 <script>__console.js__</script>
 </body>
 </html>

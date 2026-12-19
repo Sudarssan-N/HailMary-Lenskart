@@ -60,7 +60,17 @@ class Employee(Record):
     address_ref: Text | None = None
 
 
+class Requisition(Record):
+    """Trusted gross INR budget. Prior spend covers activity before this batch."""
+
+    pr_id: Text
+    entity_id: Text
+    approved_paise: Paise
+    prior_spent_paise: int = Field(default=0, ge=0, le=10**15)
+
+
 class Order(Record):
+    pr_id: Text | None = None
     po_id: Text
     entity_id: Text
     vendor_id: Text
@@ -115,6 +125,7 @@ class InvoiceLine(Record):
 
 
 class Invoice(InvoiceLine):
+    receipt_id: Text | None = None
     invoice_id: Text
     number: Text
     entity_id: Text
@@ -183,9 +194,11 @@ class Document(Record):
 class Dataset(Record):
     entities: list[Text] = Field(min_length=1)
     entity_names: dict[Text, Text] = Field(default_factory=dict)
+    entity_aliases: dict[Text, list[Text]] = Field(default_factory=dict)
     # Optional trusted crosswalk from vendor invoice ID to the buyer's journal reference.
     intercompany_references: dict[Text, Text] = Field(default_factory=dict)
     vendors: list[Vendor]
+    requisitions: list[Requisition] = Field(default_factory=list)
     orders: list[Order]
     receipts: list[Receipt]
     invoices: list[Invoice] = Field(min_length=1)
@@ -205,7 +218,7 @@ class Dataset(Record):
         entities = set(self.entities)
         if len(entities) != len(self.entities):
             raise ValueError("Duplicate entity")
-        if self.entity_names.keys() - entities:
+        if (self.entity_names.keys() | self.entity_aliases.keys()) - entities:
             raise ValueError("Name for unknown entity")
         if self.intercompany_references:
             buyers = {i.invoice_id: i.entity_id for i in self.invoices}
@@ -220,6 +233,7 @@ class Dataset(Record):
                     )
         for rows, key in [
             (self.vendors, "vendor_id"),
+            (self.requisitions, "pr_id"),
             (self.orders, "po_id"),
             (self.receipts, "receipt_id"),
             (self.invoices, "invoice_id"),
@@ -245,6 +259,11 @@ class Dataset(Record):
             {a.evidence_id for a in self.adjustments}
         ) != len(self.adjustments):
             raise ValueError("Duplicate adjustment reference or evidence")
+        owners = {pr.pr_id: pr.entity_id for pr in self.requisitions}
+        if set(owners.values()) - entities or any(
+            p.pr_id and owners.get(p.pr_id) != p.entity_id for p in self.orders
+        ):
+            raise ValueError("Requisition and PO must have the same known buyer")
         orders = {p.po_id for p in self.orders}
         if any(r.po_id not in orders for r in self.receipts):
             raise ValueError("Orphan goods receipt")

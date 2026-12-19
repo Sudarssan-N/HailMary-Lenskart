@@ -59,7 +59,7 @@ function showFinance() {
   );
   tile(
     grid,
-    company ? 'Batch touchless rate' : 'Safe touchless rate',
+    r.source === 'synthetic' ? 'Generated AP · touchless' : 'Batch touchless rate',
     r.evaluation?.safe_stp != null ? (100 * r.evaluation.safe_stp).toFixed(2) + '%' : 'Unscored',
     r.evaluation ? fmt(r.evaluation.wrong_payments) + ' wrong payments' : 'No ground truth',
     'all',
@@ -115,6 +115,7 @@ function showFinance() {
       'shield-alert',
     );
   } else add(info, 'p', 'Read-only report. Run ./run.sh --serve for sign-off and guard drills.');
+  const bulk = add(strip, 'div', '', 'group');
   const queue = add(root, 'div', '', 'card');
   const tools = add(queue, 'div', '', 'flex toolbar');
   const count = add(
@@ -143,6 +144,7 @@ function showFinance() {
   const state = choice(filters, 'Review status', {
     '': 'All reviews',
     open: 'Unreviewed',
+    disputed: 'False positives',
     ...labels,
   });
   const focus = cases.find((x) => x.id === queueFilters.focus);
@@ -167,7 +169,10 @@ function showFinance() {
       (x) =>
         (!team.value || team.value === x.card.owner) &&
         (!tier.value || Number(tier.value) === x.card.risk_tier) &&
-        (!state.value || state.value === (reviews.get(x.id)?.action || 'open')) &&
+        (!state.value ||
+          (state.value === 'disputed'
+            ? openDisputes(financeState, x.id).size
+            : state.value === (reviews.get(x.id)?.action || 'open'))) &&
         [
           x.id,
           x.number,
@@ -185,6 +190,19 @@ function showFinance() {
       tier: tier.value,
       state: state.value,
     });
+    bulk.replaceChildren();
+    const visible = new Set(subset.map((x) => x.id));
+    confirmGroups(
+      bulk,
+      financeState,
+      (m) => visible.has(m.id),
+      title,
+      (updated) => {
+        Object.assign(financeState, updated);
+        refreshReviewStatus();
+      },
+    );
+    bulk.hidden = !bulk.childElementCount;
     count.textContent = fmt(subset.length);
     body.replaceChildren();
     for (const row of subset.slice(n * pageSize, (n + 1) * pageSize)) {
@@ -202,6 +220,8 @@ function showFinance() {
       cells(tr, row.card.owner, title(row.evidence[0].reason), money(row.gross), date(row.due));
       if (row.priority) add(tr.lastChild, 'small', 'Priority', 'error');
       cells(tr, labels[reviews.get(row.id)?.action] || 'Review →');
+      if (openDisputes(financeState, row.id).size)
+        add(tr.lastChild, 'small', 'FP reported', 'error');
     }
     if (!subset.length) add(add(body, 'tr', ''), 'td', 'No matching exceptions.').colSpan = 7;
     pageButtons(pages, n, Math.ceil(subset.length / pageSize), render);
@@ -233,6 +253,13 @@ function reviewDialog(row) {
     invoiceLinks(box, row, true);
     pair(box, 'Invoice', row.id + ' · ' + money(row.gross));
     pair(box, 'Owner', row.card.owner + ' · Tier ' + row.card.risk_tier);
+    purchaseSummary(box, row);
+    if (riskFindings(row).length)
+      add(
+        box,
+        'p',
+        'This is a risk signal. Verify independently before making a fraud determination.',
+      );
     for (const f of row.evidence) {
       const item = note(box, title(f.reason), f.next_step, f.disposition);
       comparison(
@@ -255,8 +282,20 @@ function reviewDialog(row) {
       'git-fork',
     );
     const current = financeState?.reviews.find((x) => x.invoice_id === row.id);
-    if (current)
-      note(box, labels[current.action] + ' by ' + current.reviewer, current.recorded + ' UTC');
+    if (current) {
+      const routes = {
+        treasury: 'Treasury investigation',
+        correction: 'Correction or credit note',
+        amendment: 'PR amendment',
+      };
+      note(
+        box,
+        (routes[current.route] || labels[current.action]) + ' by ' + current.reviewer,
+        current.recorded +
+          ' UTC' +
+          (current.group_id ? ' · Group confirmation · ' + title(current.reason) : ''),
+      );
+    }
   } else {
     const n = financeState.reviews.filter((x) => x.action === 'escalate').length;
     pair(box, 'Confirmed', fmt(exceptionRows.length - n));
@@ -269,7 +308,17 @@ function reviewDialog(row) {
   }
   if (financeState?.signed)
     note(box, 'Batch signed by ' + financeState.signed.reviewer, 'The exception list is locked.');
-  if (!financeState || financeState.signed) return;
+  if (!financeState) return;
+  if (row)
+    feedbackControls(
+      box,
+      financeState,
+      row.id,
+      row.evidence.map((f) => f.reason),
+      title,
+      submit,
+    );
+  if (financeState.signed) return;
   add(box, 'p', 'Local record only. This does not release funds or contact anyone.');
   const group = add(box, 'div', '', 'group controls');
   const who = field(group, 'Reviewer name', 'Reviewer name');
@@ -277,17 +326,22 @@ function reviewDialog(row) {
   who.value = reviewer;
   const feedback = add(box, 'p', '', 'error');
   feedback.setAttribute('role', 'status');
-  async function submit(action) {
+  async function submit(action, fields = {}) {
     reviewer = who.value.trim();
     if (!reviewer) {
       feedback.textContent = 'Enter a reviewer name.';
       who.focus();
       return;
     }
-    const buttons = group.querySelectorAll('button');
+    const buttons = box.querySelectorAll('button');
     buttons.forEach((b) => (b.disabled = true));
     try {
-      const updated = await api('reviews', { invoice_id: row?.id ?? null, reviewer, action });
+      const updated = await api('reviews', {
+        invoice_id: row?.id ?? null,
+        reviewer,
+        action,
+        ...fields,
+      });
       financeState = { ...financeState, ...updated };
       if (group.isConnected) get('modal').close();
       refreshReviewStatus();
@@ -297,7 +351,24 @@ function reviewDialog(row) {
     }
   }
   if (row) {
-    button(group, 'Escalate', () => submit('escalate'), 'outline');
+    if (!financeState.groups) {
+      button(group, 'Escalate', () => submit('escalate'), 'outline');
+      button(group, 'Confirm ' + row.action, () => submit('confirm'), 'primary');
+      return;
+    }
+    const options = { '': 'Escalate to owner', correction: 'Request correction or credit note' };
+    if (riskFindings(row).length) options.treasury = 'Refer to Treasury for investigation';
+    if (row.evidence.some((f) => f.reason === 'PR_BUDGET_EXCEEDED'))
+      options.amendment = 'Request PR amendment';
+    const route = choice(group, 'Follow-up action', options);
+    if (options.amendment) route.value = 'correction';
+    else if (options.treasury) route.value = 'treasury';
+    button(
+      group,
+      'Record follow-up',
+      () => submit('escalate', { route: route.value || null }),
+      'outline',
+    );
     button(group, 'Confirm ' + row.action, () => submit('confirm'), 'primary');
   } else button(group, 'Sign and lock list', () => submit('sign'), 'primary');
 }
@@ -526,7 +597,7 @@ function explainClose() {
     box,
     '1 · Identify the companies',
     r.source === 'synthetic'
-      ? 'E01 means Company 01 in this simulation. The code identifies the same company in every view. It does not describe a relationship.'
+      ? 'Each company code identifies the same buyer across views. Names in the generated batch are illustrative.'
       : 'Company IDs come from the export. A company can sell on one transaction and buy on another.',
   );
   const p = pairs[0];
@@ -896,254 +967,15 @@ function showClose(options) {
   else transactionExplorer(root, options);
 }
 
-async function orderDialog(id) {
-  const box = modal('Order ' + id);
-  const section = add(box, 'div', 'Loading evidence…');
-  try {
-    const data = await api('orders?detail=' + encodeURIComponent(id));
-    const o = data.order;
-    section.replaceChildren();
-    add(section, 'span', title(o.status), 'tag ' + statusTone[o.status]);
-    pair(section, date(o.business_date), o.channel + ' · ' + title(o.evidence_type));
-    comparison(section, ['ERP amount due', amount(o.due)], ['OMS total', amount(o.oms_total)]);
-    pair(section, 'Paid', amount(o.paid));
-    pair(section, 'Reversed', amount(o.reversed));
-    if (findings(o)) note(section, 'Order findings', findings(o), statusTone[o.status]);
-    for (const leg of data.legs) {
-      add(section, 'h3', leg.provider + ' · ' + title(leg.leg));
-      comparison(
-        section,
-        ['Expected', amount(leg.expected_amount)],
-        ['Observed', amount(leg.observed_amount)],
-      );
-      if (leg.observed_amount != null && leg.expected_amount != null)
-        pair(section, 'Observed less expected', amount(leg.observed_amount - leg.expected_amount));
-      pair(section, 'Reported net', amount(leg.net));
-      if (leg.batch) pair(section, 'Batch', leg.batch);
-      add(section, 'small', leg.evidence || 'Evidence pending');
-    }
-    for (const refund of data.refunds) {
-      add(
-        section,
-        'h3',
-        'Refund · ' + (refund.refund_event_type ? title(refund.refund_event_type) : 'Pending'),
-      );
-      comparison(
-        section,
-        ['Expected', amount(refund.expected_amount)],
-        ['Requested', amount(refund.requested)],
-      );
-      if (findings(refund))
-        note(section, 'Refund findings', findings(refund), refund.errors ? 'HOLD' : 'ASK');
-      add(section, 'small', refund.refund_source || refund.erp_source);
-    }
-    for (const batch of data.settlements) {
-      add(section, 'h3', 'Bank batch · ' + title(batch.result));
-      add(section, 'p', batch.batch + ' · ' + fmt(batch.orders) + ' orders');
-      comparison(
-        section,
-        ['Expected batch net', amount(batch.expected_net)],
-        ['Bank credit', amount(batch.bank_net)],
-      );
-      pair(section, 'Batch difference', amount(batch.difference));
-      if (batch.orders > 1)
-        add(section, 'p', 'Shared batch. Its difference is not allocated to this order.');
-      add(section, 'small', batch.bank_sources || 'No bank entry');
-    }
-    disclosure(section, 'Source records · amounts in paise', data);
-  } catch (e) {
-    section.textContent = e.message;
-  }
-}
-async function showOrders() {
-  const root = get('orders');
-  root.replaceChildren();
-  const panel = add(root, 'div', 'Loading order close…');
-  try {
-    orderData ??= await api('orders/summary');
-  } catch (e) {
-    panel.textContent = e.message;
-    return;
-  }
-  if (!panel.isConnected) return;
-  panel.replaceChildren();
-  const { summary: s, daily } = orderData;
-  const t = s.totals;
-  if (view === 'orders')
-    get('subtitle').textContent =
-      date(t.first_sale) +
-      ' – ' +
-      date(t.last_sale) +
-      ' · Evidence through ' +
-      date(s.snapshot) +
-      ' · Separate from invoice simulation';
-  const grid = add(panel, 'div', '', 'consoleTiles');
-  const tabs = new Map();
-  for (const [key, label, n, symbol] of [
-    ['', 'All orders', t.orders, 'store'],
-    ['CLOSED', 'Closed', t.closed, 'circle-check'],
-    ['PENDING', 'Pending', t.pending, 'history'],
-    ['EXCEPTION', 'Exceptions', t.exceptions, 'triangle-alert'],
-  ]) {
-    const desc = key
-      ? ((100 * n) / t.orders).toFixed(2) + '% of orders'
-      : fmt(t.sale_days) + ' sale days';
-    const tab = tile(grid, label, fmt(n), desc, statusTone[key] || 'all', symbol, () => {
-      status = key;
-      id.value = '';
-      render();
-    });
-    tabs.set(key, tab);
-  }
-  const queue = add(panel, 'div', '', 'card');
-  const tools = add(queue, 'div', '', 'flex toolbar');
-  const count = add(add(tools, 'h2', 'Orders'), 'span', '', 'count');
-  const filters = add(tools, 'div', '', 'group');
-  const id = field(filters, 'Exact order ID', 'Exact order ID');
-  id.type = 'search';
-  id.maxLength = 80;
-  const channel = choice(
-    filters,
-    'Sales channel',
-    listOptions(
-      s.by_channel.map((x) => x.channel),
-      'All channels',
-    ),
-  );
-  const evidence = choice(
-    filters,
-    'Order evidence',
-    listOptions(
-      s.by_evidence.map((x) => x.evidence_type),
-      'All evidence',
-    ),
-  );
-  const day = choice(filters, 'Sale date', {
-    '': 'All sale dates',
-    ...Object.fromEntries(daily.map((x) => [x.business_date, date(x.business_date)])),
-  });
-  button(
-    filters,
-    'Reset',
-    () => {
-      id.value = day.value = channel.value = evidence.value = '';
-      status = 'EXCEPTION';
-      render();
-    },
-    'outline',
-  );
-  const body = tableBody(queue, [
-    'Order',
-    'Sale date',
-    'Channel',
-    'Due',
-    'Evidence',
-    'Status',
-    'Findings',
-  ]);
-  const bottom = add(queue, 'div', '', 'flex footline');
-  const hint = add(bottom, 'span', '');
-  const pages = add(bottom, 'div', '', 'group');
-  let status = 'EXCEPTION',
-    serial = 0,
-    delay;
-  async function render(n = 0) {
-    clearTimeout(delay);
-    const ticket = ++serial;
-    const params = new URLSearchParams({ page: n });
-    const exact = id.value.trim();
-    for (const [key, tab] of tabs) tab.classList.toggle('filtered', key === (exact ? '' : status));
-    channel.disabled = evidence.disabled = day.disabled = !!exact;
-    if (exact) params.set('order_id', exact);
-    else
-      for (const [key, v] of Object.entries({
-        status,
-        channel: channel.value,
-        evidence_type: evidence.value,
-        business_date: day.value,
-      }))
-        if (v) params.set(key, v);
-    hint.textContent = 'Loading…';
-    pages.replaceChildren();
-    body.replaceChildren();
-    count.textContent = '…';
-    try {
-      const data = await api('orders?' + params);
-      if (ticket !== serial) return;
-      count.textContent = fmt(data.total);
-      for (const o of data.items) {
-        const tr = add(body, 'tr', '');
-        tr.onclick = () => orderDialog(o.order_id);
-        button(add(tr, 'td', ''), o.order_id, null);
-        cells(tr, date(o.business_date), o.channel, amount(o.due), title(o.evidence_type));
-        add(add(tr, 'td', ''), 'span', title(o.status), 'tag ' + statusTone[o.status]);
-        add(tr, 'td', findings(o) || '—').title = findings(o);
-      }
-      hint.textContent = data.total
-        ? 'Select an order to inspect payments and bank evidence.'
-        : 'No matching orders. Check the full ID or reset filters.';
-      const cohort = daily.find((d) => d.business_date === params.get('business_date'));
-      if (cohort && data.total)
-        hint.textContent =
-          'Whole day · ' +
-          fmt(cohort.closed) +
-          ' closed · ' +
-          fmt(cohort.pending) +
-          ' pending · ' +
-          fmt(cohort.exceptions) +
-          ' exceptions · ' +
-          amount(cohort.due) +
-          ' due';
-      pageButtons(pages, n, Math.ceil(data.total / data.size), render);
-    } catch (e) {
-      if (ticket === serial) hint.textContent = e.message;
-    }
-  }
-  for (const el of [channel, day, evidence]) el.onchange = () => render();
-  id.oninput = () => {
-    serial++;
-    clearTimeout(delay);
-    delay = setTimeout(() => render(), 200);
-  };
-  render();
-  const box = add(panel, 'div', '', 'card padded');
-  add(box, 'h2', 'Settlement batches');
-  add(
-    box,
-    'p',
-    'Each bank difference is counted once across all orders. Totals cover the full snapshot.',
-  );
-  const batches = tableBody(
-    box,
-    ['Result', 'Batches', 'Expected net', 'Bank net', 'Difference'],
-    '',
-  );
-  for (const b of s.batches)
-    cells(
-      add(batches, 'tr', ''),
-      title(b.result),
-      fmt(b.batches),
-      amount(b.expected_net),
-      amount(b.bank_net),
-      amount(b.difference),
-    );
-  disclosure(box, 'Reconciliation checks · ' + s.checks_passed.length, s.checks_passed);
-  disclosure(
-    box,
-    'Missing statement days · ' + s.missing_statement_days.length,
-    s.missing_statement_days,
-  );
-}
-
 // Initialize after all workspace scripts, including the assistant, have loaded.
 document
-  .querySelectorAll('nav button')
+  .querySelectorAll('#buyerNav button')
   .forEach((tab) => (tab.onclick = () => navigate(tab.dataset.view)));
-window.addEventListener('hashchange', openLinkedTab);
+
 window.addEventListener('focus', () => {
   if (view === 'leadership') loadFinance();
 });
-openLinkedTab();
+startWorkspace();
 connect();
 async function loadFinance() {
   if (location.protocol !== 'http:') return;
@@ -1151,9 +983,7 @@ async function loadFinance() {
     const data = await api('finance');
     if (data.head !== batchHead || JSON.stringify(data) === JSON.stringify(financeState)) return;
     financeState = data;
-    document.querySelector('[data-view="orders"]').hidden = !data.orders;
     refreshReviewStatus();
-    if (data.orders && location.hash === '#orders' && view === 'review') openLinkedTab();
   } catch {
     // Standalone reports have no persisted reviewer state.
   }

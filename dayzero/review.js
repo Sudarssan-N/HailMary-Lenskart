@@ -173,6 +173,7 @@ const {
   rows,
   graph,
   companyNames = {},
+  companyAliases = {},
   invoiceReferences = {},
   asOf,
   examples,
@@ -191,6 +192,13 @@ const names = {
   GST_RATE_MISMATCH: 'GST rate mismatch',
   PRICE_ABOVE_PO: 'Price above PO',
   PRICE_BELOW_PO: 'Price below PO',
+  PR_BUDGET_EXCEEDED: 'PR budget exceeded',
+  PR_ALLOCATION_REQUIRED: 'PR split needs review',
+  GRN_REUSED: 'Receipt already billed',
+  GRN_MISMATCH: 'Receipt does not match PO',
+  GRN_QUANTITY: 'Quantity differs from GRN',
+  GRN_REQUIRED: 'GRN reference required',
+  GRN_REVIEW: 'Verify receipt acceptance',
   PO_BALANCE_EXHAUSTED: 'PO balance exhausted',
   UOM_UNRESOLVED: 'Unit of measure unclear',
   GRN_PENDING_TIMING: 'Goods receipt pending',
@@ -215,6 +223,7 @@ const title = (s) =>
 function value(reason, raw) {
   if (
     [
+      'PR_BUDGET_EXCEEDED',
       'APPROVAL_REQUIRED',
       'SPLIT_INVOICE_SUSPECTED',
       'PRICE_ABOVE_PO',
@@ -236,6 +245,40 @@ const docs = (row) => row.steps.filter((step) => step.step === 'document_intake'
 const byId = new Map(rows.map((row) => [row.id, row]));
 const fromKey = (k) => k.slice(k.indexOf(':') + 1);
 const linked = (key, prefix) => (graph.links[key] || []).filter((k) => k.startsWith(prefix + ':'));
+// Keep exact receipt claims distinct from candidates inferred via a PO.
+for (const row of rows) {
+  const match = row.steps.find((s) => s.step === 'three_way_match');
+  row.budget = match?.budget;
+  row.receipt = match?.receipt_id;
+  row.paths = linked('invoice:' + row.id, 'po').map((po) => {
+    const receipts = linked(po, 'receipt').map(fromKey);
+    return {
+      po: fromKey(po),
+      pr: linked(po, 'pr').map(fromKey)[0],
+      receipts: row.receipt ? receipts.filter((id) => id === row.receipt) : receipts,
+    };
+  });
+}
+function purchaseSummary(box, row) {
+  for (const path of row.paths)
+    pair(
+      box,
+      path.pr || 'PR not supplied',
+      path.po + ' → ' + (path.receipts.length ? path.receipts.join(', ') : 'No matching GRN'),
+    );
+  if (row.budget) {
+    const budget = row.budget;
+    pair(box, 'Approved budget', money(budget.approved));
+    pair(box, 'Available before bill', money(budget.remaining));
+    if (row.gross > budget.remaining)
+      note(
+        box,
+        'Over budget by ' + money(row.gross - budget.remaining),
+        'Keep the full bill on hold while purchasing verifies the variance.',
+        'HOLD',
+      );
+  }
+}
 const pageSize = 15;
 let active,
   filtered = [],
@@ -266,6 +309,12 @@ get('status').append(icon('chevron-down'));
 get('status').onclick = () => {
   const box = modal('Batch details');
   pair(box, 'Source', title(r.source));
+  if (r.source === 'synthetic')
+    add(
+      box,
+      'p',
+      'AP scores compare generated bills with the generator’s own labels. They measure regression performance only.',
+    );
   pair(
     box,
     'Audit entries',
@@ -394,7 +443,14 @@ function details(row) {
         '.',
       'HOLD',
     );
-  else if (first) note(box, title(first.reason), first.next_step, row.action);
+  else if (first)
+    note(
+      box,
+      title(first.reason),
+      (first.reason === 'PR_BUDGET_EXCEEDED' ? findingSummary(row, first) + ' ' : '') +
+        first.next_step,
+      row.action,
+    );
   else note(box, 'Checks passed', 'Approved for simulation only.', 'PAY');
   const extra = uploads.filter((b) => b.match === row.id);
   if (extra.length)
@@ -437,6 +493,14 @@ function inspectNode(item) {
     invoiceLinks(box, active);
     button(box, 'All company bills', () => navigate('review', active.buyer), 'link', 'files');
   }
+  if (item.kind === 'pr') {
+    pair(box, 'Buyer', companyName(record.buyer));
+    pair(box, 'Approved budget', money(record.approved));
+    if (active.budget?.id === fromKey(item.key)) {
+      pair(box, 'Already committed', money(active.budget.spent));
+      pair(box, 'Available before bill', money(active.budget.remaining));
+    }
+  }
   if (item.kind === 'po') {
     if (record.qty) {
       pair(box, 'Item', record.item);
@@ -449,12 +513,13 @@ function inspectNode(item) {
   if (item.kind === 'history')
     add(box, 'p', 'Historical payment recorded for ' + active.vendor + '.');
   if (item.kind === 'receipt') {
+    pair(box, 'Link', active.receipt ? 'Explicit GRN claim' : 'Via PO · pooled quantity');
     pair(box, 'Accepted', record.accepted);
     pair(box, 'Pending', record.pending ? 'Yes' : 'No');
     pair(box, 'Received', date(record.date));
   }
   if (record.invoices) {
-    const connected = record.invoices.map((id) => byId.get(id));
+    const connected = record.invoices.map((id) => byId.get(id)).filter(inCompany);
     pair(box, 'Linked invoices', fmt(connected.length));
     pair(box, 'Combined gross', money(connected.reduce((sum, row) => sum + row.gross, 0)));
     if (item.kind === 'vendor')
@@ -523,7 +588,7 @@ function renderMap() {
     right = [],
     pages = 1;
   if (get('scope').value === 'vendor') {
-    const invoices = graph.records[vendor].invoices.map((id) => byId.get(id));
+    const invoices = graph.records[vendor].invoices.map((id) => byId.get(id)).filter(inCompany);
     root = {
       kind: 'vendor',
       key: vendor,
@@ -547,7 +612,9 @@ function renderMap() {
       { kind: 'entity', key: 'entity:' + row.buyer, value: row.buyer, edge: 'billed to' },
     ];
     const groups = orders.flatMap((order) => {
-      const receipts = linked(order, 'receipt');
+      const receipts = linked(order, 'receipt').filter(
+        (key) => !row.receipt || fromKey(key) === row.receipt,
+      );
       return (receipts.length ? receipts : [null]).map((receipt) => ({ order, receipt }));
     });
     const history = linked(vendor, 'history');
@@ -559,21 +626,29 @@ function renderMap() {
     }
     if (groups.length) {
       const { order, receipt } = groups[networkPage % groups.length];
+      const pr = linked(order, 'pr')[0];
       right.push({ kind: 'po', key: order, value: fromKey(order), edge: 'references' });
+      if (pr) right.push({ kind: 'pr', key: pr, value: fromKey(pr), parent: order });
       if (receipt)
         right.push({
           kind: 'receipt',
           key: receipt,
-          value: graph.records[receipt].accepted + ' received',
+          label: row.receipt ? 'Claimed GRN' : 'GRN via PO',
+          value: fromKey(receipt),
           parent: order,
         });
     }
-    right.push({
-      kind: row.action === 'PAY' ? 'action' : row.action,
-      value: actions[row.action],
-      edge: 'decision',
-      alert: row.action === 'HOLD',
-    });
+    if (right.length === 3) {
+      // Put the PO between its PR and GRN, leaving both edges attached to the PO.
+      [right[0], right[1]] = [right[1], right[0]];
+    }
+    if (right.length < 3 || left.length < 3)
+      (right.length < 3 ? right : left).push({
+        kind: row.action === 'PAY' ? 'action' : row.action,
+        value: actions[row.action],
+        edge: 'decision',
+        alert: row.action === 'HOLD',
+      });
   }
   pageButtons(get('paging'), networkPage, pages, (index) => {
     networkPage = index;
@@ -584,6 +659,15 @@ function renderMap() {
 }
 function selectRow(row) {
   active = row;
+  if (view === 'review' && inCompany(row) && sales) {
+    remember('bill/' + company, row.id);
+    const [page, query] = location.hash.split('?');
+    if (page === '#review') {
+      const params = new URLSearchParams(query);
+      params.set('invoice', row.id);
+      history.replaceState(null, '', page + '?' + params);
+    }
+  }
   get('scope').value = 'invoice';
   networkPage = 0;
   const index = filtered.indexOf(row);
@@ -645,6 +729,7 @@ function filter(preferred, matches = null) {
           row.number,
           row.vendor,
           row.po,
+          ...row.paths.flatMap((p) => [p.pr || '', ...p.receipts]),
           row.id,
           companyName(row.buyer),
           ...docs(row).map((d) => d.source),
@@ -697,7 +782,12 @@ get('expand').onclick = () => {
   renderMap();
 };
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !get('modal').open && document.body.classList.contains('expanded'))
+  if (
+    view !== 'sales' &&
+    e.key === 'Escape' &&
+    !get('modal').open &&
+    document.body.classList.contains('expanded')
+  )
     get('expand').click();
 });
 new ResizeObserver(() => {
@@ -708,6 +798,7 @@ const methodName = (method) =>
   ({ ocr: 'Tesseract', textract: 'AWS Textract', text: 'PDF text', email: 'Email' })[method] ||
   method;
 function showBill(bill) {
+  const intake = bill.intake || 'ASK';
   const body = modal('Bill review');
   get('modal').classList.add('bill');
   const canvas = svg(add(body, 'div', '', 'canvas'), 'svg', {
@@ -732,6 +823,8 @@ function showBill(bill) {
     vendor: 'Vendor',
     date: 'Invoice date',
     po: 'Purchase order',
+    pr: 'Purchase request',
+    grn: 'Goods receipt',
     gross: 'Bill total',
   })) {
     const field = bill.fields[key];
@@ -790,6 +883,31 @@ function showBill(bill) {
   const resize = new ResizeObserver(() => drawMap(root, left, right, highlight, canvas));
   resize.observe(canvas.parentElement);
   get('modal').addEventListener('close', () => resize.disconnect(), { once: true });
+  note(
+    box,
+    'Intake · ' + intake,
+    intake === 'HOLD'
+      ? 'Check conflicts and obtain corrected evidence before intake.'
+      : 'Verify supplier, lines, receipts and tax against the original before intake.',
+    intake,
+  );
+  if (bill.order) {
+    pair(box, 'PO buyer', companyName(bill.order.buyer));
+    pair(box, 'PO vendor', bill.order.vendor);
+    pair(box, 'Receipts on PO', bill.order.receipts.join(', ') || 'None');
+    if (bill.order.pr)
+      pair(box, 'PR available after batch', bill.order.pr + ' · ' + money(bill.order.remaining));
+    const related = companyRows().filter((r) =>
+      r.paths.some((path) => path.po === fields.po.value),
+    );
+    if (related.length)
+      button(
+        box,
+        'View ' + counted(related.length, 'bill') + ' on this PO',
+        () => showList(related),
+        'link',
+      );
+  }
   for (const warning of bill.warnings) note(box, warning, '', 'ASK');
   if (bill.steps.length) {
     add(box, 'h3', 'AWS processing');
@@ -817,7 +935,8 @@ function showBill(bill) {
   add(fieldsInfo, 'summary', 'Field locations on the bill');
   for (const [key, field] of Object.entries(bill.fields))
     pair(fieldsInfo, title(key) + ' · Page ' + field.page, field.bbox.map(Math.round).join(', '));
-  if (row) button(box, 'View decision trace', () => showTrace(row), 'outline full', 'list-tree');
+  if (row)
+    button(box, 'View existing decision trace', () => showTrace(row), 'outline full', 'list-tree');
   add(box, 'p', 'Review only. Uploads never change payment decisions.');
   if (row)
     button(
@@ -844,7 +963,10 @@ function showBill(bill) {
 function showUploads() {
   const box = get('uploads');
   box.replaceChildren();
-  if (!uploads.length) {
+  const visible = uploads.filter((u) => !company || u.company === company);
+  get('uploadCount').hidden = !visible.length;
+  get('uploadCount').textContent = visible.length;
+  if (!visible.length) {
     const block = add(box, 'div', '', 'card empty');
     block.append(icon('file-up'));
     add(block, 'h2', 'No bills uploaded');
@@ -855,7 +977,7 @@ function showUploads() {
     );
     button(block, 'Upload bill', uploadDialog, 'outline', 'upload');
   }
-  for (const bill of uploads) {
+  for (const bill of visible) {
     const row = button(box, '', () => showBill(bill), 'card padded');
     const left = add(row, 'div', '');
     add(left, 'b', bill.name);
@@ -868,13 +990,15 @@ function showUploads() {
     );
     const right = add(row, 'div', '');
     add(right, 'b', bill.fields.gross ? money(bill.fields.gross.value) : '—');
-    add(right, 'p', bill.match ? 'Linked · ' + bill.match : 'Unmatched');
+    add(
+      right,
+      'p',
+      (bill.intake || 'ASK') + ' · ' + (bill.match ? 'Linked · ' + bill.match : 'Unmatched'),
+    );
     row.append(icon('chevron-right'));
   }
 }
 function refreshUploads() {
-  get('uploadCount').hidden = !uploads.length;
-  get('uploadCount').textContent = uploads.length;
   showUploads();
   renderMap();
   if (active) details(active);
@@ -990,6 +1114,7 @@ async function uploadDialog() {
             'Content-Type': 'application/octet-stream',
             'X-Filename': encodeURIComponent(file.name),
             'X-Processing': method.value,
+            'X-Company': encodeURIComponent(company),
           },
           body: file,
         });
@@ -1029,7 +1154,8 @@ function companyName(id) {
   if (Object.hasOwn(companyNames, id)) return companyNames[id] + ' · ' + id;
   return r.source === 'synthetic' && /^E\d+$/.test(id) ? 'Company ' + id.slice(1) + ' · ' + id : id;
 }
-const companyRows = () => (company ? rows.filter((x) => x.buyer === company) : rows);
+const inCompany = (row) => !!row && (!company || row.buyer === company);
+const companyRows = () => (company ? rows.filter(inCompany) : rows);
 const grossOf = (bills) => bills.reduce((n, x) => n + x.gross, 0);
 const percent = (value, total) => (total ? ((100 * value) / total).toFixed(1) + '%' : '—');
 const reviewed = (id) => financeState?.reviews.find((x) => x.invoice_id === id);
@@ -1068,8 +1194,8 @@ function invoiceLinks(box, row, inDialog = false) {
 function companyContext() {
   const bar = get('companyBar');
   bar.replaceChildren();
-  bar.hidden = !company;
-  if (!company) return;
+  bar.hidden = !company || !['review', 'close', 'finance'].includes(view);
+  if (bar.hidden) return;
   const c = companyStats(company);
   const head = add(bar, 'div', '', 'companyHeading');
   add(head, 'h2', companyName(company)).prepend(icon('building-2'));
@@ -1104,10 +1230,12 @@ function companyContext() {
 }
 
 function navigate(id, selected = company, options = {}, restore = false) {
+  if (view === 'sales') sales.leave();
+  if (traceRow) detachGuide();
   if (get('modal').open) get('modal').close();
   if (document.body.classList.contains('expanded')) get('expand').click();
   const scoped = ['review', 'close', 'finance'].includes(id);
-  const next = scoped && companyIds.includes(selected) ? selected : '';
+  const next = companyIds.includes(selected) ? selected : '';
   const changed = next !== company;
   // A return link records navigation only. It never implies a bill belongs to that trade.
   const via =
@@ -1121,25 +1249,36 @@ function navigate(id, selected = company, options = {}, restore = false) {
       ? via
       : null;
   company = next;
-  companySelect.hidden = !scoped;
+  if (changed) {
+    lastListFocus = 'all';
+    guideRows = null;
+    input.value = '';
+  }
+
+  companySelect.hidden = !scoped && id !== 'uploads';
   companySelect.value = company;
   const params = new URLSearchParams(options);
   if (company) params.set('company', company);
   if (returnReference) params.set('via', returnReference);
-  const hash = '#' + id + (params.size ? '?' + params : '');
+  const key = sales && ['leadership', 'finance'].includes(id) ? 'ap-' + id : id;
+  const hash = '#' + key + (params.size ? '?' + params : '');
   if (!restore && location.hash !== hash && /^https?:$/.test(location.protocol))
     history.pushState(null, '', hash);
   view = id;
-  for (const tab of document.querySelectorAll('nav button')) {
+  setWorkspace('procurement');
+  for (const tab of document.querySelectorAll('#buyerNav button')) {
     const current = tab.dataset.view === id;
     get(tab.dataset.view).hidden = !current;
     tab.setAttribute('aria-current', current ? 'page' : 'false');
   }
   const scope = companyRows();
-  const simulation = title(r.source) + ' simulation' + (asOf ? ' · ' + date(asOf) : '');
+  const simulation =
+    (r.source === 'external' ? 'Procurement' : title(r.source)) +
+    ' simulation' +
+    (asOf ? ' · ' + date(asOf) : '');
   const headings = {
     leadership: [
-      'Leadership overview',
+      'Procurement summary',
       simulation +
         ' · ' +
         r.entities +
@@ -1163,13 +1302,15 @@ function navigate(id, selected = company, options = {}, restore = false) {
       'Intercompany close',
       'One reference connects the seller’s receivable to the buyer’s payable.',
     ],
-    orders: ['Order close', 'Local reconciliation by sale date'],
-    uploads: ['Uploaded bills', 'Review only · Up to 100 bills in this server session'],
+    uploads: [
+      'Uploaded bills',
+      'Intake review only · Uploads cannot create payables or authorize payments',
+    ],
   };
   [get('heading').textContent, get('subtitle').textContent] = headings[id];
   document.title = 'Day Zero · ' + headings[id][0];
   get('upload').hidden = !['review', 'uploads'].includes(id);
-  get('guideDock').hidden = id === 'leadership';
+  get('guideDock').hidden = false;
   get('guideDock').classList.toggle('compact', ['close', 'finance'].includes(id));
   get('usage').hidden = !!company;
   if (changed || id === 'finance')
@@ -1183,7 +1324,7 @@ function navigate(id, selected = company, options = {}, restore = false) {
     });
   if (
     changed ||
-    (id === 'review' && options.invoice) ||
+    (id === 'review' && options.invoice && active?.id !== options.invoice) ||
     options.decision ||
     !filtered.length ||
     restore
@@ -1196,24 +1337,15 @@ function navigate(id, selected = company, options = {}, restore = false) {
   }
   companyContext();
   if (id === 'review') renderMap();
-  if (id === 'uploads') showUploads();
+  if (!get('conversation').hidden) suggest();
+  if (changed || id === 'uploads') showUploads();
   if (id === 'finance') showFinance();
-  if (id === 'orders') showOrders();
   if (id === 'close') showClose(options);
   if (id === 'leadership') {
     showLeadership();
     if (financeState) loadFinance();
   }
   window.scrollTo(0, 0);
-}
-
-function openLinkedTab() {
-  const [id, query] = location.hash.slice(1).split('?');
-  const available = [...document.querySelectorAll('nav button:not([hidden])')].some(
-    (t) => t.dataset.view === id,
-  );
-  const { company: selected, ...options } = Object.fromEntries(new URLSearchParams(query));
-  navigate(available ? id : 'review', selected || '', options, true);
 }
 
 function refreshReviewStatus() {
@@ -1238,6 +1370,7 @@ function performance(root) {
     add(line, 'span', money(grossOf(rows.filter((x) => x.action === key))));
   }
   const evals = r.evaluation;
+  if (r.source === 'synthetic') add(box, 'p', 'Regression results on generated AP labels only.');
   const info = add(box, 'div', '', 'summaryBottom');
   pair(
     info,
@@ -1359,8 +1492,8 @@ function engagement(root) {
       ? fmt(netting.transfers.length) + ' proposed transfers'
       : 'Review the balance checks before settlement.',
   );
-  if (financeState?.orders) {
-    const orders = panel(root, 'Order close', 'Orders', () => navigate('orders'));
+  if (sales) {
+    const orders = panel(root, 'Order close', 'Orders', () => sales.resume());
     const status = add(orders, 'h3', 'Loading…');
     (orderData ? Promise.resolve(orderData) : api('orders/summary'))
       .then((data) => {

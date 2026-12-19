@@ -19,6 +19,8 @@ def build(db, data):
         if owner.address_ref:
             edges.append((node, "address", private_node("address", owner.address_ref)))
     for order in data.orders:
+        if order.pr_id:
+            edges.append(("po:" + order.po_id, "authorized_by", "pr:" + order.pr_id))
         edges.extend(
             [
                 ("po:" + order.po_id, "supplier", "vendor:" + order.vendor_id),
@@ -29,11 +31,16 @@ def build(db, data):
         edges.append(("po:" + receipt.po_id, "received", "receipt:" + receipt.receipt_id))
     for inv in data.invoices:
         edges.append(("invoice:" + inv.invoice_id, "claims", "vendor:" + inv.vendor_id))
+        if inv.receipt_id:
+            edges.append(("invoice:" + inv.invoice_id, "claims_grn", "receipt:" + inv.receipt_id))
+            edges.append(("po:" + inv.po_id, "requires_grn", "mode:explicit"))
         for line in inv.lines:
             edges.extend(
                 ("invoice:" + inv.invoice_id, "references", "po:" + ref) for ref in line.references
             )
     for inv in data.history:
+        if inv.receipt_id:
+            edges.append(("po:" + inv.po_id, "requires_grn", "mode:explicit"))
         edges.append(("vendor:" + inv.vendor_id, "previous_payment", "history:" + inv.invoice_id))
     db.executemany("INSERT OR IGNORE INTO context_edges VALUES (?,?,?)", edges)
 
@@ -74,7 +81,7 @@ def explain(db, invoice_id):
             SELECT ? UNION SELECT dst FROM context_edges WHERE src=? AND relation IN ('references','claims')
         )
         SELECT src,relation,dst FROM context_edges
-        WHERE src IN related AND relation NOT IN ('bank','address','paid')
+        WHERE src IN related AND relation NOT IN ('bank','address','paid','requires_grn')
         ORDER BY src,relation,dst
         """,
         ("invoice:" + invoice_id,) * 2,

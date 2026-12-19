@@ -523,3 +523,15 @@ button.flowCard:hover:not(:disabled) {
 #guideDock.compact:has(#conversation[hidden]):not(:focus-within) :is(kbd, #askForm button) {
   display: none;
 }
+
+#guideCompany, .toolCall {
+  font-size: 12px;
+  color: var(--muted);
+}
+.toolCall { display: block; margin: 10px 0 5px; }
+.tracePane > details {
+  padding: 12px 22px;
+  border-bottom: 1px solid var(--border);
+  background: white;
+}
+.tracePane > details summary { cursor: pointer; font-weight: 600; }

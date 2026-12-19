@@ -2,7 +2,9 @@
 
 > **Event:** Vision Hack (Lenskart × GrowthX) · **Date:** Saturday, 19 December 2026  
 > **Track:** `06 · Day-Zero Close` · **Role:** `Applied AI Engineer` · **Team:** `HailMary` (Solo)  
-> **Core Mandate:** Close the consolidated books of a 30–40 entity listed Indian corporate group on **Day 1** across ~2,000 quarterly core invoices with **0 wrong payments (`Precision@PAY = 1.0` as a hard software invariant)**, CFO-signable exception explanations, adversarial prompt-injection immunity, and balanced Ind AS 110 intercompany eliminations.
+> **Current problem statement** — Show Finance which orders can close from sale to bank credit, which vendor bills fit the approved PR, PO and accepted GRN, and which differences need a named reviewer before sign-off. [Implemented workflow and evaluation limits](docs/close-review.md)
+>
+> The rest of this plan includes design targets and proposed capabilities. Only measured results from the corresponding input set should be presented as demonstrated performance.
 
 ---
 
@@ -28,7 +30,7 @@
 | Field | Specification |
 |---|---|
 | **TRACK** | **06 · Day-Zero Close** (Finance & Ops) |
-| **THE PROBLEM (One Sentence)** | Autonomously 3-way match ~2,000 quarterly vendor invoices across 30–40 Lenskart legal entities into `PAY`, `HOLD`, or `ASK` while catching duplicate/BEC/GST/price fraud with **zero wrong payments**, and reconcile/eliminate all intercompany balances so consolidated group books close balanced on Day 1. |
+| **THE PROBLEM (One Sentence)** | Trace each sale to settlement and each buyer’s approved PR → PO → GRN → invoice, normally one bill per receipt, so Finance can explain discrepancies, record follow-ups and sign an evidence-backed exception list. |
 | **WHO DOES THE JOB TODAY, AND THE EVIDENCE** | Multi-entity AP clerks, tax analysts, and group financial controllers manually match PDFs/scans against ERP POs/GRNs, check GSTR-2B/IMS and TDS slabs, perform callback checks on emailed bank changes, and reconcile intercompany spreadsheets. **Published evidence:** APQC Open Standards Benchmarking ($n=10,201$) puts median monthly group consolidation at **6 calendar days** (top quartile 5 days, bottom 10 days) and median AP processing cost at **$5.83–$6.00/invoice** (Ardent Partners 2025: **$9.84/invoice**, **8.2 days** cycle time, **18.4%** exception rate). FBI IC3 (2025) reports **$3.05B** in Business Email Compromise (BEC) losses across 24,768 complaints (~$123K average loss); ACFE (2026) reports **$104K** median occupational fraud loss (billing schemes = 21–22% of cases). |
 | **HARD LIMITS (Numbers)** | **1.** `WrongPayCount = 0` (`Precision@PAY = 1.0000` — **1 wrong payment = automatic fail / S0 Blocker**).<br>**2.** Consolidated & entity-level books must balance (`Sum(Dr) - Sum(Cr) == ₹0.00`) and all 30–40 intercompany reciprocal pairs net/eliminate to `₹0.00` after documented GIT/FX adjustments.<br>**3.** LLM inference cost **$\le \$0.02$ / invoice** (`< ₹1.75` / invoice; `< $40` per 2,000-invoice quarter).<br>**4.** Batch throughput **$\le 180\text{s}$ for 2,000 structured/hybrid invoices** (p95 single-invoice latency `< 3.5s` on multimodal PDF path; `< 50ms` on structured/e-invoice path).<br>**5.** **One-command execution** on unseen judge data before 3:45 PM IST, with zero leaked secrets or confidential data in Git. |
 | **TEAM AND ROLES** | **HailMary** (Solo) — Scored strictly on the **Applied AI Engineer Rubric** (P1: 5x, P2: 4x, P3: 4x, P4: 4x, P5: 3x = 100 pts max). |
@@ -803,18 +805,9 @@ lenskart/
     └── test_ic_close.py           # 35-entity multilateral netting conservation & Ind AS 110 4-point checks
 ```
 
-### 11.2 Universal One-Command Judge Execution (`run.sh`)
+### 11.2 Run the integrated close
 
-```bash
-# 1. Run full batch AP + 35-entity Day-1 Close + Eval Scorer on any new judge dataset directory:
-./run.sh --input /path/to/new_dataset --output ./output_run
-
-# 2. Launch interactive Finance Lead Sign-Off Console & Live Judge Stress-Test Arena:
-./run.sh --serve --port 8000
-
-# 3. Promote any live failure/edge-case into permanent regression eval suite and re-score:
-./run.sh --capture-eval INV-2026-9991 --expected HOLD --reason BANK_CHANGE_UNVERIFIED
-```
+From `main`, run `./run.sh --serve` with the organisers’ ZIP in the project root. Open [Day Zero](http://127.0.0.1:8794/). Order close and procurement share one chat. The selected buyer remains available while looking up an order for the ERP legal owner. Review decisions are scoped to the corresponding ledger. See the [walkthrough and evidence checks](docs/close-review.md).
 
 ### 11.3 Minute-by-Minute Hackathon Execution Roadmap (11:20 AM → 4:30 PM IST)
 

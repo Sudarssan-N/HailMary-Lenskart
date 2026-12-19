@@ -20,6 +20,8 @@ def finding(reason, ref, actual, expected, step, action="HOLD"):
 
 def due_date(s):
     dates = [b.accepted_on for b in s.balances.values() if b.accepted_on]
+    if s.invoice.receipt_id:
+        dates = [s.receipt.accepted_on] if s.receipt and s.receipt.accepted_on else []
     if s.vendor and s.vendor.msme_terms_days and dates:
         return min(dates) + timedelta(days=s.vendor.msme_terms_days)
     return None
@@ -210,3 +212,80 @@ def tax_checks(s):
                     "Reconcile the registry record.",
                     "HOLD" if reg and reg.ims == "REJECTED" else "ASK",
                 )
+
+
+def purchase_checks(s):
+    """Check the PR envelope and any explicit one-GRN claim independently of PO flow."""
+    inv = s.invoice
+    budgets = {b.order.pr_id for b in s.balances.values()}
+    if budgets - {None} and not s.requisition:
+        yield finding(
+            "PR_ALLOCATION_REQUIRED",
+            inv.invoice_id,
+            "ambiguous budget",
+            "one approved PR",
+            "Have purchasing document the gross split across requisitions before rechecking.",
+            "ASK",
+        )
+    if pr := s.requisition:
+        remaining = max(0, pr.approved_paise - s.spent)
+        if inv.gross_paise > remaining:
+            yield finding(
+                "PR_BUDGET_EXCEEDED",
+                pr.pr_id,
+                inv.gross_paise,
+                remaining,
+                "Keep the bill on hold. Request a corrected bill or credit note, or obtain a "
+                "documented PR amendment and rerun matching. Do not shift the excess to another bill.",
+            )
+    if not inv.receipt_id:
+        if s.explicit_grn:
+            yield finding(
+                "GRN_REQUIRED",
+                inv.po_id,
+                "missing",
+                "receipt ID",
+                "Identify the accepted GRN for this bill.",
+                "ASK",
+            )
+        return
+    ref = inv.receipt_id
+    po = s.balances.get(inv.po_id)
+    if not s.receipt or not po or any(line.references != [inv.po_id] for line in inv.lines):
+        yield finding(
+            "GRN_MISMATCH",
+            ref,
+            "unmatched",
+            "one GRN for the billed PO",
+            "Verify the receipt ID and order with receiving.",
+        )
+    elif s.receipt_used:
+        yield finding(
+            "GRN_REUSED",
+            ref,
+            "already invoiced",
+            "unused receipt",
+            "Check the previous bill and request a distinct receipt or reversal.",
+        )
+    elif po.order.prior_allocated or s.receipt.pending:
+        yield finding(
+            "GRN_REVIEW",
+            ref,
+            "prior allocations or pending acceptance",
+            "clear receipt",
+            "Reconcile opening allocations and confirm receipt acceptance.",
+            "ASK",
+        )
+    elif all(line.uom == po.order.uom or line.uom in po.order.unit_factors for line in inv.lines):
+        qty = sum(
+            line.qty * (1 if line.uom == po.order.uom else po.order.unit_factors[line.uom])
+            for line in inv.lines
+        )
+        if qty != s.receipt.accepted:
+            yield finding(
+                "GRN_QUANTITY",
+                ref,
+                qty,
+                s.receipt.accepted,
+                "Verify the exact receipt quantity or document a split before rechecking.",
+            )

@@ -56,7 +56,7 @@ def test_zip_workspace_links_and_separate_signoff(tmp_path):
     duckdb = pytest.importorskip("duckdb")
     from dayzero.finance import Finance, Review
     from dayzero.orders import Orders
-    from dayzero.review import sales_review
+    from dayzero.review import render_review
 
     totals = {"closed": 1, "pending": 1, "exceptions": 1, "orders": 3}
     data = {"totals": totals, "stores": [{"store": "A"}], "archive_sha256": "snapshot"}
@@ -80,6 +80,11 @@ def test_zip_workspace_links_and_separate_signoff(tmp_path):
     assert orders.query("view=settlements&provider=P")["items"][0]["batch"] == "P|July"
     assert orders.query("batch=P%7CJuly")["total"] == 1
     assert orders.query("store=A&month=2026-08")["total"] == 0
+    trend = orders.query("view=trend&store=A")
+    assert len(trend) == 1
+    assert [trend[0][key] for key in ("orders", "closed", "pending", "exceptions")] == [2, 0, 1, 1]
+    assert orders.query("view=trend&batch=P%7CJuly")[0]["exceptions"] == 1
+    assert orders.query("view=trend&store=missing") == []
     assert orders.query("search=I")["total"] == 0
     with pytest.raises(ValueError):
         orders.query("view=unknown")
@@ -103,5 +108,29 @@ def test_zip_workspace_links_and_separate_signoff(tmp_path):
         review("confirm", "1")
     assert orders.query("status=EXCEPTION")["total"] == 1
     assert not (tmp_path / "finance.sqlite").exists()
-    page = sales_review()
+    page = render_review("{}", unified=True).encode()
     assert b"Store matrix" in page and b"__sales." not in page and b"__DATA__" not in page
+    for label in (b"Relationship map", b"Ask Day Zero", b"Decision trace", b"Store network"):
+        assert label in page
+    assert b"__sales-" not in page and b"__guide." not in page
+
+
+def test_source_sample_checks_reason_status_missing_and_scope():
+    from evals.order_sample import ARCHIVE, LABELS, evaluate
+
+    duckdb = pytest.importorskip("duckdb")
+    with duckdb.connect() as db:
+        assert evaluate(db, "another archive") is None
+        db.execute(
+            "CREATE TABLE orders(order_id VARCHAR,status VARCHAR,errors VARCHAR,gaps VARCHAR)"
+        )
+        db.executemany(
+            "INSERT INTO orders VALUES (?,?,?,?)",
+            [(oid, status, code, "") for oid, status, code, _ in LABELS],
+        )
+        assert evaluate(db, ARCHIVE)["passed"] == 15
+        db.execute("DELETE FROM orders WHERE order_id=?", [LABELS[0][0]])
+        db.execute("UPDATE orders SET status='CLOSED' WHERE order_id=?", [LABELS[1][0]])
+        db.execute("UPDATE orders SET errors='OTHER' WHERE order_id=?", [LABELS[2][0]])
+        score = evaluate(db, ARCHIVE)
+        assert score["total"] == 15 and score["passed"] == 12

@@ -20,16 +20,12 @@ from dayzero.uploads import read_bill
 def review_server(port, output, invoices, router, orders=None):
     # Serialize PyMuPDF and provider budget updates. Only summaries live for this session.
     lock = Lock()
-    sales = orders is not None and invoices is None
-    finance = (
-        Finance(output, orders if sales else None)
-        if sales or (output / "audit.json").exists()
-        else None
-    )
+    finance = Finance(output) if (output / "audit.json").exists() else None
+    order_finance = Finance(orders.path.parent, orders) if orders else None
     uploads = []
     cloud = router.textract is not None
     spent = router.spent
-    guide = Guide() if cloud else None
+    guide = Guide() if router.guide_enabled else None
     # Count attempts, including repeat uploads and partial failures, without retaining input.
     upload_cost = upload_reserved = Decimal(0)
     upload_tokens = upload_attempts = questions = 0
@@ -75,16 +71,19 @@ def review_server(port, output, invoices, router, orders=None):
             if not self.local():
                 return self.reply(403, {})
             if self.path == "/":
-                if sales:
-                    from dayzero.review import sales_review
-
-                    return self.reply(200, sales_review())
-                return self.reply(200, current_review(output))
-            if self.path == "/api/finance" and finance:
+                return self.reply(200, current_review(output, unified=orders is not None))
+            ledger = {"/api/finance": finance, "/api/orders/finance": order_finance}.get(self.path)
+            if ledger:
                 with lock:
                     activity = session_activity()
                 return self.reply(
-                    200, {**finance.state(), "orders": orders is not None, "activity": activity}
+                    200,
+                    {
+                        **ledger.state(),
+                        "orders": orders is not None,
+                        "activity": activity,
+                        "guide": guide is not None,
+                    },
                 )
             if self.path == "/api/orders/summary" and orders:
                 return self.reply(200, {"summary": orders.summary, "daily": orders.daily})
@@ -92,14 +91,14 @@ def review_server(port, output, invoices, router, orders=None):
             if path == "/api/orders" and orders:
                 try:
                     with lock:
-                        reviews = finance.state()["reviews"] if sales else ()
+                        reviews = order_finance.state()["reviews"]
                         result = orders.query(query, reviews)
                 except KeyError:
                     return self.reply(404, {"error": "Order not found."})
                 except ValueError:
                     return self.reply(400, {"error": "Invalid order filters."})
                 return self.reply(200, result)
-            if self.path == "/api/uploads" and not sales:
+            if self.path == "/api/uploads":
                 return self.reply(
                     200, {"uploads": uploads.copy(), "aws": cloud, "guide": guide is not None}
                 )
@@ -109,21 +108,21 @@ def review_server(port, output, invoices, router, orders=None):
             nonlocal spent, questions, upload_attempts, upload_tokens, upload_cost, upload_reserved
             if not self.local() or self.headers.get("Origin") != "http://" + self.headers["Host"]:
                 return self.reply(403, {"error": "Use the local review page."})
-            if sales and self.path != "/api/reviews":
-                return self.reply(404, {})
             try:
                 size = int(self.headers.get("Content-Length", "0"))
             except ValueError:
                 size = 0
             model = {
                 "/api/reviews": Review if finance else None,
+                "/api/orders/reviews": Review if order_finance else None,
                 "/api/drills": Drill if finance else None,
                 "/api/guide": Question if guide else None,
             }.get(self.path)
             if model:
                 if self.headers.get("Content-Type") != "application/json":
                     return self.reply(415, {"error": "JSON required."})
-                if self.headers.get("Transfer-Encoding") or not 0 < size <= 4096:
+                limit = 256 * 1024 if model is Review else 4096
+                if self.headers.get("Transfer-Encoding") or not 0 < size <= limit:
                     return self.reply(413, {"error": "Invalid request size."})
                 try:
                     raw = self.rfile.read(size)
@@ -132,11 +131,18 @@ def review_server(port, output, invoices, router, orders=None):
                     request = model.model_validate_json(raw)
                     with lock:
                         if model is Question:
+                            if request.workspace == "orders" and not orders:
+                                raise ValueError("No sales snapshot loaded.")
                             questions += 1
-                            result, cost = guide.select(request.query, router.limit - spent)
+                            result, cost = guide.select(
+                                request.query, router.limit - spent, workspace=request.workspace
+                            )
                             spent += cost
                         else:
-                            result = finance.submit(request)
+                            ledger = (
+                                order_finance if self.path == "/api/orders/reviews" else finance
+                            )
+                            result = ledger.submit(request)
                 except ValidationError:
                     return self.reply(400, {"error": "Check the submitted fields."})
                 except ValueError as exc:
@@ -173,7 +179,8 @@ def review_server(port, output, invoices, router, orders=None):
                     worker.spent = spent
                 try:
                     upload_attempts += 1
-                    result = read_bill(raw, name, invoices, worker)
+                    company = unquote(self.headers.get("X-Company", "")) or None
+                    result = read_bill(raw, name, invoices, worker, output=output, company=company)
                 except Exception:  # noqa: BLE001 - never return parser or SDK details
                     return self.reply(
                         422,
@@ -196,7 +203,7 @@ def review_server(port, output, invoices, router, orders=None):
 def serve(port, output, invoices, router, orders=None):
     with review_server(port, output, invoices, router, orders) as server:
         print(
-            f"Review invoices at http://127.0.0.1:{server.server_port}/  (Ctrl+C to stop)",
+            f"Day Zero close at http://127.0.0.1:{server.server_port}/  (Ctrl+C to stop)",
             flush=True,
         )
         try:

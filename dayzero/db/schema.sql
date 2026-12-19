@@ -57,3 +57,13 @@ CREATE TABLE intake (
     source TEXT NOT NULL, findings TEXT
 );
 CREATE INDEX intake_by_invoice ON intake(invoice_id);
+
+CREATE TABLE requisitions (id TEXT PRIMARY KEY, body TEXT NOT NULL);
+-- Only committed payments consume a PR or reserve an explicit goods receipt.
+CREATE TABLE commitments (
+    invoice_id TEXT PRIMARY KEY REFERENCES invoices(id),
+    pr_id TEXT REFERENCES requisitions(id), receipt_id TEXT UNIQUE,
+    gross INTEGER NOT NULL
+);
+CREATE INDEX by_requisition ON commitments(pr_id);
+CREATE INDEX history_receipt ON history(json_extract(body,'$.receipt_id'));

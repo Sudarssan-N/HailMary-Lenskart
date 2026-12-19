@@ -1,5 +1,6 @@
 """Synthetic evidence. No production documents or credentials are used."""
 
+from collections import defaultdict
 from datetime import date
 from decimal import Decimal
 from hashlib import sha256
@@ -7,7 +8,7 @@ from hashlib import sha256
 import pymupdf
 
 from dayzero.gstin import check_digit
-from dayzero.models import Document, Payment, Shipment, Translation
+from dayzero.models import Document, Payment, Requisition, Shipment, Translation
 from evals.phase1 import generate_phase1
 from evals.scorer import Expected
 
@@ -143,7 +144,40 @@ def generate_phase2(seed, root):
                 ),
             )
         )
-    data = data.model_copy(update={"postings": postings, "adjustments": adjustments})
+    # Budget fixtures are separate from the global approval threshold. Keep split-PO
+    # solver cases intact and attach exact GRNs only for single-delivery orders.
+    receipts = defaultdict(list)
+    for item in data.receipts:
+        receipts[item.po_id].append(item.receipt_id)
+    orders, requisitions = [], []
+    for po in data.orders:
+        if po.po_id.startswith(("PO", "REF-")):
+            key = "PR-" + po.po_id
+            requisitions.append(
+                Requisition(pr_id=key, entity_id=po.entity_id, approved_paise=5_000_000)
+            )
+            po = po.model_copy(update={"pr_id": key})
+        orders.append(po)
+    invoices = [
+        i.model_copy(update={"receipt_id": receipts[i.po_id][0]})
+        if len(receipts[i.po_id]) == 1 and not i.additional_lines
+        else i
+        for i in data.invoices
+    ]
+    data = data.model_copy(
+        update={
+            "postings": postings,
+            "adjustments": adjustments,
+            "orders": orders,
+            "invoices": invoices,
+            "requisitions": requisitions,
+            "entity_names": {"E01": "Lenskart Singapore (demo)", "E02": "Lenskart China (demo)"},
+            "entity_aliases": {
+                "E01": ["Singapore", "Singapore company", "Lenskart Singapore"],
+                "E02": ["China", "Chinese company", "Lenskart China", "China company"],
+            },
+        }
+    )
     truth = truth.model_copy(
         update={
             "pairs": [shipping, fx, *truth.pairs[2:]],

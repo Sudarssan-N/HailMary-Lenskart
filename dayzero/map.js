@@ -24,6 +24,7 @@ const types = {
   file: ['Source file', 'file-text', '#e2565b', '#fff0ee'],
   vendor: ['Vendor', 'store', '#396ede', '#eaf2ff'],
   entity: ['Buyer entity', 'building-2', '#8960e7', '#f1eaff'],
+  pr: ['Purchase request', 'clipboard-list', '#8960e7', '#f1eaff'],
   po: ['Purchase order', 'clipboard-list', '#d18422', '#fff3df'],
   receipt: ['Goods receipt', 'package-check', '#0c9c80', '#e0f8f2'],
   action: ['Decision', 'shield-check', '#119978', '#e0f8f2'],
@@ -35,8 +36,8 @@ const types = {
   invoice: ['Invoice', 'receipt-text', '#624bef', '#f0ebff'],
 };
 
-function drawMap(root, left, right, inspect, canvas = get('map')) {
-  const mainMap = canvas.id === 'map';
+function drawMap(root, left, right, inspect, canvas = get('map'), lookup = get, fit = renderMap) {
+  const mainMap = ['map', 'sales-map'].includes(canvas.id);
   const narrow = canvas.clientWidth < 560;
   const W = narrow ? 360 : 840,
     H = narrow ? 446 : 356;
@@ -64,21 +65,21 @@ function drawMap(root, left, right, inspect, canvas = get('map')) {
         -centerY +
         ')',
     );
-    if (mainMap) get('scale').textContent = Math.round(zoom * 100) + '%';
+    if (mainMap) lookup('scale').textContent = Math.round(zoom * 100) + '%';
   }
   function scale(factor) {
     zoom = Math.min(3, Math.max(0.5, zoom * factor));
     transform();
   }
   if (mainMap) {
-    get('out').onclick = () => scale(1 / 1.2);
-    get('in').onclick = () => scale(1.2);
-    get('scale').onclick = () => {
+    lookup('out').onclick = () => scale(1 / 1.2);
+    lookup('in').onclick = () => scale(1.2);
+    lookup('scale').onclick = () => {
       zoom = 1;
       dx = dy = 0;
       transform();
     };
-    get('fit').onclick = renderMap;
+    lookup('fit').onclick = fit;
   }
   transform();
 
@@ -178,10 +179,13 @@ function drawMap(root, left, right, inspect, canvas = get('map')) {
         : W / 2 + side * (items.length === 3 && i === 1 ? 292 : 263);
       const mobileY = items.length === 3 ? [45, 283, 365] : [45, 283];
       const y = narrow ? mobileY[i] : centerY + offset * (items.length === 2 ? 151 : 101);
-      const n = card(item, x, y);
+      list.push(card(item, x, y));
+    });
+    items.forEach((item, i) => {
+      const offset = i - (items.length - 1) / 2;
+      const n = list[i];
       const previous = item.parent && list.find((other) => other.data.key === item.parent);
       connections.push({ a: previous || hub, b: n, offset, side, previous: !!previous, item });
-      list.push(n);
     });
   }
   branch(left, -1);
@@ -368,14 +372,14 @@ function stack(parent, parts) {
   }
 }
 
-async function api(path, body) {
+async function api(path, body, head = batchHead) {
   const response = await fetch(
     '/api/' + path,
     body
       ? {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...body, head: batchHead }),
+          body: JSON.stringify({ ...body, head }),
         }
       : {},
   );
@@ -442,3 +446,234 @@ const findings = (o) =>
   [...new Set([o.errors, o.gaps].filter(Boolean).join('|').split('|').filter(Boolean))]
     .map((key) => (Object.hasOwn(orderReasons, key) ? orderReasons[key] : title(key)))
     .join(' · ');
+
+// Both workspaces record acknowledgements independently of their source ledgers.
+function openDisputes(state, id) {
+  const flags = new Map();
+  for (const event of state?.feedback || []) {
+    if (event.invoice_id !== id) continue;
+    if (event.action === 'false_positive') flags.set(event.reason, event);
+    else flags.delete(event.reason);
+  }
+  return flags;
+}
+function feedbackControls(box, state, id, codes, label, submit) {
+  if (!state.feedback) return;
+  const flags = openDisputes(state, id);
+  const events = state.feedback.filter((e) => e.invoice_id === id);
+  for (const item of flags.values())
+    note(box, 'False positive reported · ' + label(item.reason), item.explanation, 'ASK');
+  if (events.length) {
+    const history = add(box, 'details', '');
+    add(history, 'summary', 'Feedback history · ' + events.length);
+    for (const e of events.slice().reverse()) {
+      add(history, 'b', label(e.reason) + (e.action === 'retract' ? ' · Retracted' : ' · Flagged'));
+      add(history, 'p', e.explanation);
+      add(history, 'small', e.reviewer + ' · ' + e.recorded + ' UTC');
+    }
+  }
+  if (state.signed) return;
+  const form = add(box, 'div', '', 'feedbackForm');
+  add(form, 'small', 'Select a finding, explain the evidence and enter your reviewer name below.');
+  const reason = choice(
+    form,
+    'Disputed finding',
+    Object.fromEntries([...new Set(codes)].filter(Boolean).map((key) => [key, label(key)])),
+  );
+  const why = add(form, 'textarea', '');
+  why.setAttribute('aria-label', 'Reason for feedback');
+  why.maxLength = 500;
+  why.rows = 2;
+  const save = button(
+    form,
+    '',
+    () => {
+      if (!why.value.trim()) return why.focus();
+      submit(flags.has(reason.value) ? 'retract' : 'false_positive', {
+        reason: reason.value,
+        explanation: why.value.trim(),
+      });
+    },
+    'primary',
+  );
+  function update() {
+    const retract = flags.has(reason.value);
+    why.placeholder = retract
+      ? 'Why should this report be withdrawn?'
+      : 'Why is this finding incorrect? Include a supporting reference.';
+    save.textContent = retract ? 'Retract report' : 'Save false positive';
+    save.disabled = !why.value.trim();
+  }
+  reason.onchange = () => {
+    why.value = '';
+    update();
+  };
+  why.oninput = update;
+  update();
+  add(
+    form,
+    'small',
+    'Feedback leaves the finding and decision in place. Review the exception separately.',
+  );
+  const toggle = button(
+    box,
+    flags.size ? 'Update feedback' : 'Mark false positive',
+    () => {
+      form.hidden = !form.hidden;
+      if (!form.hidden) why.focus();
+    },
+    'link',
+  );
+  form.before(toggle);
+  form.hidden = true;
+}
+function confirmGroups(parent, state, include, label, refresh, endpoint = 'reviews') {
+  if (!state?.groups || state.signed) return;
+  const groups = state.groups
+    .map((g) => ({
+      ...g,
+      members: g.members.filter((m) => include(m, g)),
+    }))
+    .filter((g) => g.members.length > 1)
+    .sort((a, b) => b.members.length - a.members.length);
+  if (!groups.length) return;
+  button(
+    parent,
+    'Confirm by reason',
+    () => {
+      const box = modal('Confirm by reason');
+      add(
+        box,
+        'p',
+        'Includes unreviewed matches across all filtered pages. Mixed findings, evidence gaps and disputed findings require individual review.',
+      );
+      const group = choice(
+        box,
+        'Reason group',
+        Object.fromEntries(
+          groups.map((g, n) => [
+            n,
+            label(g.reason) + ' · ' + g.disposition + ' · ' + g.members.length,
+          ]),
+        ),
+      );
+      group.className = 'full';
+      const preview = add(box, 'div', '', 'groupPreview');
+      const line = add(box, 'div', '', 'group controls');
+      const name = field(line, 'Reviewer name', 'Reviewer name');
+      name.value = reviewer;
+      name.maxLength = 60;
+      const error = add(box, 'p', '', 'error');
+      const confirm = button(
+        line,
+        '',
+        async () => {
+          reviewer = name.value.trim();
+          if (!reviewer) {
+            error.textContent = 'Enter a reviewer name.';
+            return name.focus();
+          }
+          group.disabled = confirm.disabled = true;
+          const { reason, disposition, members } = groups[group.value];
+          try {
+            const updated = await api(
+              endpoint,
+              {
+                action: 'confirm_group',
+                reviewer,
+                reason,
+                disposition,
+                invoice_ids: members.map((m) => m.id),
+              },
+              state.head,
+            );
+            if (line.isConnected) get('modal').close();
+            refresh(updated);
+          } catch (e) {
+            error.textContent = e.message;
+            group.disabled = confirm.disabled = false;
+          }
+        },
+        'primary',
+      );
+      function show() {
+        const { members, disposition } = groups[group.value];
+        preview.replaceChildren();
+        const sales = disposition === 'EXCEPTION';
+        pair(
+          preview,
+          sales ? 'Order value' : 'Gross billed',
+          members.some((m) => m.amount == null)
+            ? 'Incomplete'
+            : money(members.reduce((v, m) => v + m.amount, 0)),
+        );
+        pair(
+          preview,
+          sales ? 'Stores' : 'Companies',
+          fmt(new Set(members.map((m) => m.scope)).size),
+        );
+        const body = tableBody(preview, [
+          sales ? 'Order' : 'Invoice ID',
+          sales ? 'Store' : 'Company',
+          'Amount',
+        ]);
+        for (const m of members)
+          cells(add(body, 'tr', ''), m.id, m.scope, m.amount == null ? 'Unknown' : money(m.amount));
+        add(
+          preview,
+          'small',
+          'This records one acknowledgement per row. It never changes the source decision or releases funds.',
+        );
+        confirm.textContent = 'Confirm ' + members.length + ' · ' + disposition;
+      }
+      group.onchange = show;
+      show();
+    },
+    'outline',
+    'clipboard-list',
+  );
+}
+function sampleCard(parent, sample, open) {
+  if (!sample) return;
+  const line = add(parent, 'section', '', 'card cases');
+  const info = add(line, 'div', '');
+  add(info, 'h2', 'Source checks · ' + sample.passed + ' / ' + sample.total + ' agree');
+  add(
+    info,
+    'small',
+    'Status and finding codes checked against 12 selected exceptions and 3 controls in the organisers’ synthetic ZIP. This small sample cannot measure overall accuracy.',
+  );
+  button(
+    line,
+    'Inspect labels',
+    () => {
+      const box = modal('Source checks · Order close');
+      add(
+        box,
+        'p',
+        'Two reported exceptions per category checked against original feeds, plus two closed orders and a pending bank batch. These are project review labels.',
+      );
+      for (const item of sample.cases) {
+        const detail = note(
+          box,
+          item.expected.flat().join(' · ') + (item.passed ? ' · Agrees' : ' · Mismatch'),
+          item.basis,
+          item.passed ? 'PAY' : 'HOLD',
+        );
+        if (!item.passed)
+          add(detail, 'p', 'Observed · ' + (item.observed?.flat().join(' · ') || 'Missing'));
+        button(
+          detail,
+          'Order ' + item.order,
+          () => {
+            get('modal').close();
+            open(item.order);
+          },
+          'link',
+        );
+      }
+    },
+    'outline',
+    'list-tree',
+  );
+}

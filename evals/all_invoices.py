@@ -65,7 +65,7 @@ def prepare(source):
         if not verify_ledger(db, head, export):
             raise ValueError("Baseline ledger failed verification")
         for (key,) in db.execute("SELECT id FROM invoices ORDER BY position"):
-            s = snapshot(db, key)
+            s = snapshot(db, key, before_invoice=True)
             # See only allocations made before this invoice. Never feed its action to the model.
             balances = {
                 ref: replace(b, allocated=b.order.prior_allocated + used[ref])

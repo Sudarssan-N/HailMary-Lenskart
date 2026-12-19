@@ -8,7 +8,7 @@ from time import perf_counter_ns
 
 from dayzero.db.store import initialize, snapshot
 from dayzero.graph.context_graph import explain
-from dayzero.guard.audit_chain import verify_chain
+from dayzero.guard.audit_chain import verify_chain, verify_commitments
 from dayzero.guard.payment_guard import PaymentGuard
 from dayzero.providers.router import Router
 from dayzero.skills.explainer_verifier import explain as explain_exception
@@ -78,6 +78,17 @@ def run(data, output, *, document_root=None, router=None, ai_documents=False):
                 invoice_id=inv.invoice_id,
                 po_id=inv.po_id,
                 proposal=proposal,
+                receipt_id=inv.receipt_id,
+                budget=(
+                    {
+                        "id": s.requisition.pr_id,
+                        "approved": s.requisition.approved_paise,
+                        "spent": s.spent,
+                        "remaining": max(0, s.requisition.approved_paise - s.spent),
+                    }
+                    if s.requisition
+                    else None
+                ),
             )
             screening = perf_counter_ns()
             flags = screen(s)
@@ -120,7 +131,7 @@ def run(data, output, *, document_root=None, router=None, ai_documents=False):
             d.invoice_id: d.payment.model_dump_json() for d in decisions if d.decision == "PAY"
         }:
             raise ValueError("Payment ledger and decisions disagree")
-        if not verify_chain(db, guard.head):
+        if not verify_chain(db, guard.head) or not verify_commitments(db):
             raise ValueError("Decision audit verification failed")
         log("verify_payment_ledger", before, payments=len(ledger), audit_head=guard.head)
         (output / "audit.json").write_text(

@@ -62,6 +62,7 @@ def write_review(output, data, decisions, close, report):
         {
             "rows": rows,
             "companyNames": data.entity_names,
+            "companyAliases": data.entity_aliases,
             "invoiceReferences": data.intercompany_references,
             "asOf": data.as_of.isoformat() if data.as_of else None,
             "examples": examples,
@@ -80,9 +81,15 @@ def write_review(output, data, decisions, close, report):
     (output / "review.html").write_text(render_review(payload))
 
 
-def render_review(payload):
+def render_review(payload, *, unified=False):
     page = Path(__file__).with_name("review.html").read_text()
+    page = page.replace("__UNIFIED__", json.dumps(unified))
+    for filename in ("sales.js", "sales-guide.js", "sales-map.js"):
+        script = Path(__file__).with_name(filename).read_text() if unified else ""
+        page = page.replace("__" + filename + "__", script)
     for filename in (
+        "workspace.js",
+        "sales.css",
         "review.css",
         "review.js",
         "map.js",
@@ -97,19 +104,11 @@ def render_review(payload):
     return page.replace("__DATA__", payload)
 
 
-def current_review(output):
+def current_review(output, *, unified=False):
     """Serve the current UI around a saved batch without rewriting its static report."""
     saved = (output / "review.html").read_text()
     _, marker, rest = saved.partition('<script type="application/json" id="payload">')
     payload, end, _ = rest.partition("</script>")
     if not marker or not end:
         return saved.encode()
-    return render_review(payload).encode()
-
-
-def sales_review():
-    """Serve only the published order workspace, without an AP payload."""
-    page = Path(__file__).with_name("sales.html").read_text()
-    for filename in ("review.css", "console.css", "sales.css", "icons.svg", "map.js", "sales.js"):
-        page = page.replace("__" + filename + "__", Path(__file__).with_name(filename).read_text())
-    return page.encode()
+    return render_review(payload, unified=unified).encode()

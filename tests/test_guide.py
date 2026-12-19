@@ -108,6 +108,8 @@ def test_guide_endpoint(monkeypatch, tmp_path):
             assert post({"query": "   "})[0] == 400
             assert post({"query": "a" * 241})[0] == 400
             assert post({"query": "why", "invoice": "no"})[0] == 400
+            assert post({"query": "risk", "workspace": "unknown"})[0] == 400
+            assert post({"query": "risk", "workspace": "orders"})[0] == 409
             assert not client.calls
             assert post({"query": "risk"})[1]["plan"]["focus"] == "risk"
             assert post({"query": "other"})[1]["plan"] is None
@@ -190,3 +192,170 @@ def test_guide_recovers_after_mfa_refresh(monkeypatch):
     refreshed, cost = guide.select("risk", Decimal(1))
     assert refreshed["plan"]["focus"] == "risk"
     assert refreshed["session_usd"] == float(cost)
+
+
+def test_sales_guide_is_lazy_and_limited_to_sales_tools(monkeypatch):
+    client = BedrockStub()
+    started = []
+
+    def factory(service, profile):
+        started.append(service)
+        return client
+
+    monkeypatch.setattr(aws, "client", factory)
+    assert not Router().guide_enabled
+    router = Router.aws_only(guide_only=True)
+    assert not started and router.guide_enabled and router.textract is None
+    guide = Guide()
+    client.tool = {"name": "inspect_order", "input": {"focus": "bank"}}
+    result, cost = guide.select("What reached the bank?", router.limit, workspace="orders")
+    assert started == ["bedrock-runtime"]
+    assert result["plan"] == {"tool": "inspect_order", "focus": "bank"}
+    assert cost == Decimal("0.000021")
+    assert {x["toolSpec"]["name"] for x in client.calls[0]["toolConfig"]["tools"]} == {
+        "inspect_order",
+        "find_orders",
+        "open_view",
+    }
+    client.tool = {"name": "inspect_invoice", "input": {"focus": "decision"}}
+    assert guide.select("AP bill", router.limit, workspace="orders")[0]["plan"] is None
+    client.tool = {"name": "open_view", "input": {"focus": "approve"}}
+    assert guide.select("approve this order", router.limit, workspace="orders")[0]["plan"] is None
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node required for browser-free JS tests")
+def test_local_sales_guide():
+    assets = Path(__file__).parents[1] / "dayzero"
+    subprocess.run(
+        ["node", "-"],
+        input=(assets / "map.js").read_text()
+        + (assets / "sales-guide.js").read_text()
+        + """
+const assert = require('node:assert/strict');
+const storeName = code => code;
+const resultLabels = {BANK_DIFFERENCE:'Bank difference'};
+const title = s => s;
+assert.equal(localPlan("how many pending orders for hkc918?").focus, "pending");
+assert.equal(localPlan("why this exception?").focus, "decision");
+assert.equal(localPlan("what else shares the batch?").focus, "batch");
+assert.equal(localPlan("what hit the bank?").focus, "bank");
+assert.equal(localPlan("token usage").focus, "usage");
+assert.match(legText({provider:'P',leg:'CAPTURE',expected_amount:199900,observed_amount:197400}),/25.00 short/);
+assert.match(legText({provider:'P',leg:'CAPTURE',expected_amount:199900,observed_amount:null}),/no observed amount/);
+assert.match(batchText({result:'BANK_DIFFERENCE',orders:347,difference:-10000}),/across the entire batch/);
+""",
+        text=True,
+        check=True,
+    )
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node required for browser-free JS tests")
+def test_company_context_conversation_and_tool_constraints():
+    queries = Path(__file__).parents[1] / "dayzero" / "queries.js"
+    subprocess.run(
+        ["node", "-"],
+        input="""
+const assert = require('node:assert/strict');
+const docs = () => [];
+const companyIds = ['SG', 'CN', 'EMPTY'];
+const companyNames = {SG:'Lenskart Singapore', CN:'Lenskart China'};
+const companyAliases = {SG:['Singapore','Shared'], CN:['China','Chinese company','Shared']};
+const common = {vendor:'V-17', number:'INV-4', action:'HOLD', evidence:[]};
+const sg = {...common, id:'SG-OVER', buyer:'SG', po:'PO-201',
+  paths:[{pr:'PR-101',receipts:['GRN-301']}],
+  evidence:[{reason:'PR_BUDGET_EXCEEDED'}]};
+const cn = {...common, id:'CN-BANK', buyer:'CN', po:'PO-204'};
+const rows = [sg,cn];
+"""
+        + queries.read_text()
+        + """
+const start = resolveQuery('Show bills for company Singapore');
+assert.equal(start.scope, 'SG');
+assert.equal(start.unknown,false);
+assert.deepEqual(resolveQuery('show bills for V-17', start.scope).matches,[sg]);
+assert.deepEqual(resolveQuery('explain INV-4', 'SG').matches,[sg]);
+assert.deepEqual(resolveQuery('why was CN-BANK held?', 'SG').matches,[]);
+assert.deepEqual(resolveQuery('why was CN-BANK held in China?', 'SG').matches,[cn]);
+assert.equal(resolveQuery('switch to Atlantis','SG').unknown,true);
+assert.equal(resolveQuery('switch to Shared','CN').ambiguous,true);
+assert.equal(resolveQuery('Singapore and China','SG').ambiguous,true);
+assert.equal(resolveQuery('switch to EMPTY','SG').scope,'EMPTY');
+assert.equal(resolveQuery('show bills for Lenskart China','SG').scope,'CN');
+assert.equal(resolveQuery('all companies','CN').scope,'');
+assert.equal(localPlan(resolveQuery('Company summary','CN')).focus,'summary');
+const bad = {tool:'open_view', focus:'orders'};
+const held = scopedPlan(resolveQuery('which of those are on hold?', 'SG'), bad, 'all');
+assert.equal(held.focus,'HOLD');
+const again = resolveQuery('same for the Chinese company','SG');
+assert.equal(again.scope,'CN');
+assert.deepEqual(scopedPlan(again,bad,held.focus),held);
+assert.deepEqual(rows.filter(selectors.budget),[sg]);
+for (const ref of ['PR-101','GRN-301']) {
+  const query = resolveQuery('Trace ' + ref,'SG');
+  assert.deepEqual(query.matches,[sg]);
+  assert.equal(scopedPlan(query,bad,'all').focus,'purchase');
+}
+""",
+        text=True,
+        check=True,
+    )
+
+
+def test_common_guide_scopes_cache_and_shares_budget():
+    client = BedrockStub()
+    guide = Guide(client)
+    question = "What next?"
+    ap, cost = guide.select(question, Decimal(1))
+    client.tool = {"name": "inspect_order", "input": {"focus": "next"}}
+    orders, more = guide.select(question, Decimal(1), workspace="orders")
+    assert ap["plan"]["tool"] == "inspect_invoice"
+    assert orders["plan"]["tool"] == "inspect_order"
+    assert orders["session_usd"] == float(cost + more)
+    assert guide.select(question, Decimal(0))[0]["plan"] == ap["plan"]
+    assert len(client.calls) == 2
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node required for browser-free JS tests")
+def test_one_conversation_preserves_buyer_while_orders_use_erp_owner():
+    queries = Path(__file__).parents[1] / "dayzero" / "queries.js"
+    subprocess.run(
+        ["node", "-"],
+        input="""
+const assert = require('node:assert/strict');
+const docs = () => [];
+const companyIds = ['SG','CN'];
+const companyAliases = {SG:['Singapore'],CN:['China','Chinese company']};
+const rows = [
+  {id:'SG-OVER',number:'BILL-401',buyer:'SG',vendor:'V-17',po:'PO-201'},
+  {id:'CN-BANK',number:'BILL-404',buyer:'CN',vendor:'V-17',po:'PO-204'}
+];
+"""
+        + queries.read_text()
+        + """
+const buyer = resolveQuery('Show bills for Singapore').scope;
+function route(q, view='sales') {
+  return questionWorkspace(q, resolveQuery(q,buyer), view, 'LKIN');
+}
+assert.equal(buyer,'SG');
+assert.ok(route('switch to order close','review').change);
+assert.ok(route('Why is 5000000210 an exception?','review').orders);
+assert.equal(route('What hit the bank?').orders,true);
+assert.equal(route('Show pending orders for HKC918').store,'HKC918');
+assert.ok(route('Show orders for Singapore').error);
+assert.ok(route('Show sales for this company').error);
+assert.ok(route('Show sales for Atlantis').error);
+assert.ok(route('Compare BILL-401 and 5000000210').error);
+assert.ok(route('back to procurement').change);
+assert.ok(route('please switch to the procurement flow').change);
+assert.ok(route('open the order close workspace','review').orders);
+for (const q of ['Show supplier bills','Show purchase orders','Explain PO-201',
+  'Same for China','BILL-401','Company summary','Show holds','Back to procurement'])
+    assert.equal(route(q).orders,false,q);
+assert.equal(resolveQuery('Show supplier bills',buyer).unknown,false);
+assert.deepEqual(resolveQuery('BILL-404',buyer).matches,[]);
+assert.deepEqual(resolveQuery('V-17',buyer).matches,[rows[0]]);
+assert.deepEqual(resolveQuery('V-17 in China',buyer).matches,[rows[1]]);
+""",
+        text=True,
+        check=True,
+    )

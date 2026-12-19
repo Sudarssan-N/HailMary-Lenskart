@@ -4,7 +4,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from dayzero.db.store import Snapshot
 from dayzero.gstin import valid_gstin
-from dayzero.policy import fraud_checks, tax_checks
+from dayzero.policy import fraud_checks, purchase_checks, tax_checks
 
 
 def screen(s: Snapshot) -> list[str]:
@@ -22,6 +22,7 @@ def screen(s: Snapshot) -> list[str]:
         or i.printed_bank_ref not in (None, v.bank_ref)
     ):
         flags.append("beneficiary")
+    flags.extend(f.reason for f in purchase_checks(s))
     flags.extend(f.reason for f in fraud_checks(s))
     flags.extend(f.reason for f in tax_checks(s))
     expected = 0

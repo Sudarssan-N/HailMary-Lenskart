@@ -65,6 +65,10 @@ function showTrace(row, focus = 'decision') {
     match.proposal === 'PAY' ? 'Matched' : actions[match.proposal],
     'match',
   );
+  const trail = fold(pane, 'Procurement · PR → PO → GRN → Bill');
+  trail.open = focus === 'purchase' || row.evidence.some((f) => f.reason.startsWith('PR_'));
+  purchaseSummary(trail, row);
+  pane.insertBefore(trail, tree);
   const signals = screen.flags.map((s) => signalNames[s] || title(s));
   const checked = flowCard(
     tree,
@@ -157,6 +161,7 @@ function showTrace(row, focus = 'decision') {
     screen: checked,
     risk: riskBranch || checked,
     match: matched,
+    purchase: trail,
     next: owner || verdict,
     decision: verdict,
     vendor: top,
@@ -193,20 +198,24 @@ function leaveTrace() {
 }
 function showList(found) {
   leaveTrace();
-  navigate('review', '');
+  navigate('review', company);
   get('action').value = 'all';
   get('search').value = '';
   filter(found[0], found);
   get('queue').scrollIntoView({ block: 'start' });
 }
+let lastListFocus = 'all';
 function listMatches(matches, focus) {
-  const found = matches.filter(selectors[focus]);
-  if (!found.length)
-    return say(
-      'No matching invoices in this batch. Try another vendor or remove the status filter.',
-    );
+  lastListFocus = focus;
+  const found = matches.filter(inCompany).filter(selectors[focus]);
+  if (!found.length) {
+    showList([]);
+    return say('No matching invoices in ' + (company ? companyName(company) : 'this batch') + '.');
+  }
   const vendors = new Set(found.map((r) => r.vendor));
-  const label = vendors.size === 1 ? ' for ' + found[0].vendor : '';
+  const label =
+    (vendors.size === 1 ? ' for ' + found[0].vendor : '') +
+    (company ? ' · ' + companyName(company) : ' · All companies');
   const net = found.filter(selectors.PAY).reduce((total, row) => total + row.net, 0);
   const counts = ['HOLD', 'ASK', 'PAY'].map(
     (k) => fmt(found.filter(selectors[k]).length) + ' ' + actions[k].toLowerCase(),
@@ -226,6 +235,31 @@ function listMatches(matches, focus) {
       money(net) +
       '. Pick a bill to trace it.',
   );
+  if (focus === 'summary') {
+    const exceptions = found.filter(selectors.unpaid);
+    pair(msg, 'Gross in review', money(grossOf(exceptions)));
+    pair(msg, 'Budget overruns', fmt(found.filter(selectors.budget).length));
+    if (financeState)
+      pair(
+        msg,
+        'Disputed bills',
+        fmt(exceptions.filter((r) => openDisputes(financeState, r.id).size).length),
+      );
+    const reasons = new Map();
+    for (const row of exceptions)
+      for (const reason of new Set(row.evidence.map((f) => f.reason)))
+        reasons.set(reason, (reasons.get(reason) || 0) + 1);
+    for (const [code, n] of [...reasons].sort((a, b) => b[1] - a[1]).slice(0, 3))
+      button(
+        msg,
+        title(code) + ' · ' + fmt(n),
+        () => {
+          showList(exceptions.filter((r) => r.evidence.some((f) => f.reason === code)));
+          expandGuide(false);
+        },
+        'link',
+      );
+  }
   for (const row of found.slice(0, 4)) {
     const item = button(msg, '', () => inspect(row, focus === 'risk' ? 'risk' : 'decision'), 'hit');
     const info = add(item, 'div', '');
@@ -259,7 +293,6 @@ function runTool(plan, resolved, row) {
     navigate(focus);
     window.scrollTo(0, 0);
     say('Opened ' + get('heading').textContent + '.');
-    expandGuide(false);
     return;
   }
   const previous = /\b(those|these|them|ones|results)\b/.test(intent) && guideRows;
@@ -268,7 +301,9 @@ function runTool(plan, resolved, row) {
     if (sameVendor && !row && !matches) return say('Select an invoice or enter a vendor ID.');
     const pool =
       matches ||
-      (sameVendor && row ? rows.filter((r) => r.vendor === row.vendor) : previous || rows);
+      (sameVendor && row
+        ? companyRows().filter((r) => r.vendor === row.vendor)
+        : previous || companyRows());
     return listMatches(pool, focus);
   }
   if (
@@ -278,7 +313,7 @@ function runTool(plan, resolved, row) {
   )
     return listMatches(matches, 'all');
   const chosen = matches ? matches[0] : row;
-  if (!chosen) return say('Select an invoice or include a bill number or vendor ID.');
+  if (!inCompany(chosen)) return say('Select an invoice or include a bill number or vendor ID.');
   if (tool === 'open_view') {
     say(
       'Opened the ' +
@@ -298,13 +333,29 @@ const chat = get('guide'),
 function scrollChat() {
   messages.scrollTop = messages.scrollHeight;
 }
+function tracing() {
+  return !!traceRow || sales?.tracing();
+}
 function suggest() {
   const box = get('suggestions');
   box.replaceChildren();
   const row = traceRow || active;
-  const prompts = traceRow
-    ? ['Fraud risk?', row.action === 'PAY' ? 'How did it match?' : 'What next?', 'Vendor network']
-    : [row && 'Explain ' + row.number, row && 'Bills for ' + row.vendor, 'Show fraud flags'];
+  const prompts =
+    view === 'sales'
+      ? sales.context()
+        ? ['Why this decision?', 'Bank evidence', 'Back to procurement']
+        : ['Close summary', 'Show supplier bills', 'Pending orders']
+      : traceRow
+        ? [
+            'Fraud risk?',
+            row.action === 'PAY' ? 'How did it match?' : 'What next?',
+            'Vendor network',
+          ]
+        : [
+            row && 'Explain ' + row.number,
+            'Company summary',
+            sales ? 'Order close' : company ? 'All companies' : 'Show fraud flags',
+          ];
   for (const prompt of prompts.filter(Boolean))
     button(box, prompt, () => ask(prompt, true), 'outline');
 }
@@ -312,15 +363,18 @@ function expandGuide(open) {
   get('conversation').hidden = !open;
   input.setAttribute('aria-expanded', String(open));
   if (!open) {
+    get('useMicro').checked = false;
     input.blur();
     return;
   }
-  get('hideGuide').hidden = !!traceRow;
+  get('hideGuide').hidden = tracing();
   if (!messages.childElementCount && !traceRow)
     add(
       messages,
       'div',
-      'Find an invoice or vendor, trace a decision, or ask why a payment was held. I can only read this simulation.',
+      sales
+        ? 'Ask about an order or supplier bill. Say “order close” or “back to procurement” to switch. I’ll remember your buyer. Chat is read-only.'
+        : 'Ask for a company by name or ID, then follow up about its bills, budget or GRNs. Say “all companies” to reset. This simulation is read-only.',
       'reply',
     );
   suggest();
@@ -329,6 +383,7 @@ function expandGuide(open) {
 function say(text, fromUser = false) {
   expandGuide(true);
   const msg = add(messages, 'div', text, fromUser ? 'question' : 'reply');
+  msg.dataset.scope = messages.dataset.scope;
   while (messages.childElementCount > 30) messages.firstChild.remove();
   scrollChat();
   return msg;
@@ -337,49 +392,138 @@ let waiting = false;
 async function ask(text, shortcut = false) {
   text = text.trim();
   if (!text || waiting) return;
-  const row = traceRow || active;
+  const useModel = !shortcut && service?.guide && get('useMicro').checked;
+  get('useMicro').checked = false;
   input.value = '';
-  say(text, true);
-  let resolved;
-  // Uploads can only point to an existing, uniquely linked batch record.
-  const questionWords = ' ' + words(text).join(' ') + ' ';
-  const files = uploads.filter((u) => questionWords.includes(' ' + words(u.name).join(' ') + ' '));
-  if (files.length) {
-    const links = new Set(files.map((u) => u.match));
-    if (links.size !== 1 || !byId.has(files[0].match)) {
-      const msg = say(
-        'I found an upload without a unique batch link. It has no payment decision of its own.',
-      );
-      for (const bill of files) button(msg, bill.name, () => showBill(bill), 'link', 'file-text');
-      scrollChat();
-      return;
-    }
-    const linkedRow = byId.get(files[0].match);
-    const rest = questionWords.replace(' ' + words(files[0].name).join(' ') + ' ', ' ');
-    resolved = resolveQuery(rest);
-    resolved.matches = !resolved.matches || resolved.matches.includes(linkedRow) ? [linkedRow] : [];
-    resolved.specific = true;
-  } else resolved = resolveQuery(text);
-  const q = resolved.intent;
+  waiting = true;
+  input.disabled = true;
+  try {
+    await answerQuestion(text, useModel);
+  } finally {
+    waiting = false;
+    input.disabled = false;
+    scrollChat();
+    if (!get('conversation').hidden && !shortcut && !matchMedia('(pointer: coarse)').matches)
+      input.focus({ preventScroll: true });
+  }
+}
+async function answerQuestion(text, useModel) {
+  const previousFocus = lastListFocus;
+  const prompt = say(text, true);
   if (
-    /\b(approve|release|send money|transfer|delete|mark as paid|override)\b/.test(q) ||
-    /^pay\b/.test(q)
+    /\b(approve|release|send money|transfer|delete|mark as paid|override|sign off|escalate|confirm|mark as false positive)\b/i.test(
+      text,
+    ) ||
+    /^pay\b/i.test(text)
   )
-    return say('I can only explain recorded decisions. I cannot approve, pay or modify a bill.');
-  if (resolved.unknown || resolved.matches?.length === 0)
     return say(
-      'I couldn’t match that reference. Use a vendor ID, invoice number, invoice ID or purchase order from this batch.',
+      'I can only read records. Review actions require a reviewer in Finance. I cannot approve or pay a bill.',
     );
+  if (
+    sales &&
+    /^(?:(?:show|give) (?:me )?(?:a |the )?)?(?:close summary|close overview|what needs attention|summary across both|summarize both)$/i.test(
+      words(text).join(' '),
+    )
+  ) {
+    const totals = orderData.summary.totals;
+    const bills = companyRows();
+    const msg = say('Close summary');
+    pair(
+      msg,
+      'Order close · ' + sales.owner(),
+      fmt(totals.exceptions) + ' exceptions · ' + fmt(totals.pending) + ' pending',
+    );
+    pair(
+      msg,
+      'Procurement · ' + buyerLabel(),
+      fmt(bills.filter(selectors.HOLD).length) +
+        ' on hold · ' +
+        fmt(bills.filter(selectors.ASK).length) +
+        ' needing input',
+    );
+    button(msg, 'Review order exceptions', () => sales.open('finance'), 'link', 'landmark');
+    button(
+      msg,
+      'Review supplier bills',
+      () => navigate('finance', company),
+      'link',
+      'clipboard-list',
+    );
+    return;
+  }
+  let resolved = resolveQuery(text, company);
+  const questionWords = ' ' + words(text).join(' ') + ' ';
+  const files = uploads.filter(
+    (u) =>
+      (!company || u.company === company) &&
+      questionWords.includes(' ' + words(u.name).join(' ') + ' '),
+  );
+  const target =
+    sales && !files.length ? questionWorkspace(text, resolved, view, sales.owner()) : {};
+  if (target.error) return say(target.error);
+  if (target.change) {
+    if (target.orders) {
+      await sales.resume();
+      if (view !== 'sales' || !prompt.isConnected) return;
+      const row = sales.context()?.order;
+      return say(
+        'Order close · ' +
+          sales.owner() +
+          (row ? ' · ' + row.order_id : '') +
+          '. Procurement remains set to ' +
+          buyerLabel() +
+          '.',
+      );
+    }
+    resumeBuyer();
+    return say('Procurement · ' + buyerLabel() + (active ? ' · ' + active.number : '') + '.');
+  }
+  if (target.orders) {
+    if (view !== 'sales') {
+      // A named order opens its own map. Otherwise restore the last order and store.
+      if (target.term) await sales.open('orders', { search: target.term });
+      else await sales.resume();
+      if (view !== 'sales' || !prompt.isConnected) return;
+    }
+  } else {
+    if (files.length) {
+      if (company && files.some((u) => !inCompany(byId.get(u.match))))
+        return say('This upload has no unique link in the selected company.');
+      const links = new Set(files.map((u) => u.match));
+      if (links.size !== 1 || !byId.has(files[0].match)) {
+        if (view === 'sales') navigate('uploads');
+        const msg = say(
+          'I found an upload without a unique batch link. It has no payment decision of its own.',
+        );
+        for (const bill of files) button(msg, bill.name, () => showBill(bill), 'link', 'file-text');
+        return;
+      }
+      const linkedRow = byId.get(files[0].match);
+      const rest = questionWords.replace(' ' + words(files[0].name).join(' ') + ' ', ' ');
+      resolved = resolveQuery(rest, company);
+      resolved.matches =
+        !resolved.matches || resolved.matches.includes(linkedRow) ? [linkedRow] : [];
+      resolved.specific = true;
+      if (resolved.scope && linkedRow.buyer !== resolved.scope) resolved.matches = [];
+    }
+    if (resolved.ambiguous) return say('Select one company by ID. The current scope is unchanged.');
+    if (resolved.unknown || resolved.matches?.length === 0)
+      return say(
+        'No matching reference in scope. Use a company ID to switch, or say “all companies”.',
+      );
+    if (resolved.scope !== company) navigate('review', resolved.scope);
+    else if (view === 'sales') resumeBuyer();
+  }
+  const row = target.orders ? sales.context() : traceRow || active;
+  const startHash = location.hash;
   let plan, expired;
-  if (!shortcut && !files.length && service?.guide && get('useMicro').checked) {
-    waiting = true;
-    input.disabled = true;
+  if (useModel && !files.length) {
     const progress = say('Choosing a view with Nova Micro…');
     try {
       const res = await fetch('/api/guide', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: text }),
+        body: JSON.stringify({ query: text, workspace: target.orders ? 'orders' : 'procurement' }),
         signal: AbortSignal.timeout(18000),
       });
       if (res.ok) {
@@ -393,27 +537,46 @@ async function ask(text, shortcut = false) {
           (data.reserved_usd ? ' · ' + usd(data.reserved_usd) + ' reserved' : '');
       }
     } catch {
-      // A local plan always remains available.
+      // Local plans are available even without credentials.
     } finally {
-      waiting = false;
-      input.disabled = false;
       progress.remove();
     }
     if (
+      !prompt.isConnected ||
       get('conversation').hidden ||
-      (get('modal').open && !traceRow) ||
-      (traceRow || active) !== row
+      (get('modal').open && !tracing()) ||
+      location.hash !== startHash ||
+      (target.orders ? sales.context() : traceRow || active) !== row
     )
       return;
-    if (expired)
-      say(
-        'AWS session expired. Run ./scripts/aws-mfa.sh in a terminal, then ask again. Using local search.',
-      );
+    if (expired) say('AWS session expired. Using local search.');
     else if (!plan) say('No verified Nova Micro selection. Using local search.');
   }
-  runTool(plan || localPlan(resolved), resolved, row);
-  if (!get('conversation').hidden && !shortcut && !matchMedia('(pointer: coarse)').matches)
-    input.focus({ preventScroll: true });
+  let chosen;
+  if (target.orders) {
+    const local = sales.localPlan(text.toLowerCase());
+    chosen =
+      target.term && local?.tool !== 'inspect_order' && local?.tool !== 'open_view'
+        ? { tool: 'inspect_order', focus: 'decision' }
+        : plan || local;
+  } else chosen = scopedPlan(resolved, plan, previousFocus);
+  if (chosen) {
+    const route =
+      chosen.tool === plan?.tool && chosen.focus === plan.focus ? 'Nova Micro' : 'Local';
+    add(
+      messages,
+      'small',
+      [
+        route,
+        title(chosen.tool),
+        title(chosen.focus),
+        target.orders ? sales.owner() : company || 'All companies',
+      ].join(' · '),
+      'toolCall',
+    );
+  }
+  if (target.orders) return sales.answer(text, chosen, target);
+  runTool(chosen, resolved, row);
 }
 input.onfocus = () => expandGuide(true);
 get('askForm').onsubmit = (e) => {
@@ -424,16 +587,24 @@ get('askForm').onsubmit = (e) => {
 get('hideGuide').onclick = () => expandGuide(false);
 get('clearGuide').onclick = () => {
   messages.replaceChildren();
+  sales?.clear();
+  lastListFocus = 'all';
+  if (guideRows && view === 'review' && !traceRow) filter(active);
   input.value = '';
   if (traceRow) say(explainRow(traceRow, 'decision'));
   else expandGuide(true);
   input.focus();
 };
 document.addEventListener('pointerdown', (e) => {
-  if (!traceRow && !chat.contains(e.target)) expandGuide(false);
+  if (!tracing() && !chat.contains(e.target) && !get('workflows').contains(e.target))
+    expandGuide(false);
 });
 document.addEventListener('keydown', (e) => {
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && (!get('modal').open || traceRow)) {
+  if (
+    (e.metaKey || e.ctrlKey) &&
+    e.key.toLowerCase() === 'k' &&
+    (!get('modal').open || tracing())
+  ) {
     e.preventDefault();
     input.focus();
   }

@@ -9,7 +9,16 @@ from decimal import Decimal
 from pathlib import Path
 
 from dayzero.graph import context_graph
-from dayzero.models import Dataset, Finding, Invoice, Order, Receipt, Registration, Vendor
+from dayzero.models import (
+    Dataset,
+    Finding,
+    Invoice,
+    Order,
+    Receipt,
+    Registration,
+    Requisition,
+    Vendor,
+)
 
 
 def number_key(number: str) -> str:
@@ -64,6 +73,10 @@ def initialize(db: sqlite3.Connection, data: Dataset):
             "INSERT INTO intake(invoice_id,source) VALUES (?,?)",
             [(d.invoice_id, d.filename) for d in data.documents],
         )
+        db.executemany(
+            "INSERT INTO requisitions VALUES (?,?)",
+            [(r.pr_id, r.model_dump_json()) for r in data.requisitions],
+        )
         context_graph.build(db, data)
 
 
@@ -96,13 +109,18 @@ class Snapshot:
     cooling_days: int
     require_tax: bool
     intake: list[Finding]
+    requisition: Requisition | None
+    spent: int
+    receipt: Receipt | None
+    receipt_used: bool
+    explicit_grn: bool
 
     @property
     def allocated(self):
         return self.balances[self.invoice.po_id].allocated
 
 
-def snapshot(db, invoice_id):
+def snapshot(db, invoice_id, *, before_invoice=False):
     row = db.execute("SELECT position,body FROM invoices WHERE id=?", (invoice_id,)).fetchone()
     if not row:
         raise KeyError("Unknown invoice")
@@ -111,6 +129,8 @@ def snapshot(db, invoice_id):
     vendor = db.execute("SELECT body FROM vendors WHERE id=?", (inv.vendor_id,)).fetchone()
     v = Vendor.model_validate_json(vendor[0]) if vendor else None
     balances = {}
+    receipt = None
+    explicit_grn = False
     for ref in dict.fromkeys(ref for line in inv.lines for ref in line.references):
         po = db.execute("SELECT body,allocated FROM orders WHERE id=?", (ref,)).fetchone()
         if not po:
@@ -119,6 +139,16 @@ def snapshot(db, invoice_id):
             Receipt.model_validate_json(r[0])
             for r in db.execute("SELECT body FROM receipts WHERE po_id=?", (ref,))
         ]
+        for item in receipts:
+            if item.receipt_id == inv.receipt_id:
+                receipt = item
+        if not inv.receipt_id:
+            explicit_grn |= bool(
+                db.execute(
+                    "SELECT 1 FROM context_edges WHERE src=? AND relation='requires_grn'",
+                    ("po:" + ref,),
+                ).fetchone()
+            )
         balances[ref] = Balance(
             Order.model_validate_json(po[0]),
             Decimal(po[1]),
@@ -182,6 +212,33 @@ def snapshot(db, invoice_id):
                 disposition="HOLD",
             )
         )
+    # Offline comparisons reconstruct the pre-decision view. The live guard always sees
+    # every actual commitment, even if another invoice was processed out of order.
+    cutoff = position if before_invoice else None
+    requisition = None
+    spent = 0
+    pr_ids = {b.order.pr_id for b in balances.values()}
+    if len(pr_ids) == 1 and (pr_id := pr_ids.pop()):
+        raw = db.execute("SELECT body FROM requisitions WHERE id=?", (pr_id,)).fetchone()
+        if raw:
+            requisition = Requisition.model_validate_json(raw[0])
+            spent = (
+                requisition.prior_spent_paise
+                + db.execute(
+                    """SELECT coalesce(sum(gross),0) FROM commitments c JOIN invoices i
+                       ON c.invoice_id=i.id WHERE pr_id=? AND (? IS NULL OR i.position<?)""",
+                    (pr_id, cutoff, cutoff),
+                ).fetchone()[0]
+            )
+    receipt_used = bool(
+        inv.receipt_id
+        and db.execute(
+            """SELECT 1 FROM commitments c JOIN invoices i ON c.invoice_id=i.id
+           WHERE receipt_id=? AND (? IS NULL OR i.position<?)
+           UNION ALL SELECT 1 FROM history WHERE json_extract(body,'$.receipt_id')=? LIMIT 1""",
+            (inv.receipt_id, cutoff, cutoff, inv.receipt_id),
+        ).fetchone()
+    )
     return Snapshot(
         inv,
         v,
@@ -197,4 +254,9 @@ def snapshot(db, invoice_id):
         cooling,
         bool(require_tax),
         intake,
+        requisition,
+        spent,
+        receipt,
+        receipt_used,
+        explicit_grn,
     )

@@ -36,7 +36,9 @@ def main():
         "--replay-drills", type=Path, help="Verify a batch and replay saved guard cases"
     )
     source.add_argument("--resume", type=Path, help="Reopen a local Phase 3 batch with --serve")
-    source.add_argument("--lenskart", type=Path, help="Serve the Lenskart sales ZIP locally")
+    parser.add_argument(
+        "--lenskart", type=Path, help="Include the Lenskart sales ZIP in the local close"
+    )
     parser.add_argument("--orders", type=Path, help="Published order-close directory for --serve")
     source.add_argument("--seed", type=int, help="Synthetic benchmark seed (default 42)")
     parser.add_argument("--output", type=Path, help="New or empty directory for this sandbox")
@@ -45,7 +47,7 @@ def main():
     providers.add_argument(
         "--aws",
         action="store_true",
-        help="Send scan pages to Textract and exception codes to two Bedrock models (us-east-1)",
+        help="Enable optional Nova Micro questions and AWS processing of procurement inputs (us-east-1).",
     )
     providers.add_argument(
         "--cloud",
@@ -55,7 +57,7 @@ def main():
     parser.add_argument(
         "--serve", action="store_true", help="Open a loopback review and upload server"
     )
-    parser.add_argument("--port", type=int, default=8765, help="Local review port (default 8765)")
+    parser.add_argument("--port", type=int, default=8794, help="Local review port (default 8794)")
     parser.add_argument(
         "--ai-documents",
         action="store_true",
@@ -75,33 +77,18 @@ def main():
             "--resume cannot reprocess a saved batch. Use --aws for optional chat and uploads only."
         )
     root = Path(__file__).resolve().parents[1]
-    if args.serve and not any(
-        (
-            args.orders,
-            args.input,
-            args.output,
-            args.resume,
-            args.baseline,
-            args.aws,
-            args.cloud,
-            args.seed is not None,
-            args.lenskart,
-        )
-    ):
+    if args.lenskart and (not args.serve or args.orders):
+        parser.error("Use --serve with one of --lenskart ZIP or --orders DIRECTORY")
+    if args.serve and not (args.orders or args.lenskart):
         archives = list(root.glob("lenskart-0-day-close-*.zip"))
         if len(archives) > 1:
             parser.error("Select a ZIP with --lenskart")
         args.lenskart = archives[0] if archives else None
     if args.lenskart:
-        if not args.serve or any((args.orders, args.baseline, args.aws, args.cloud)):
-            parser.error("Use --serve --lenskart ZIP for local sales reconciliation")
-        from dayzero.orders import Orders
-        from dayzero.server import serve
-
         os.umask(0o077)
         with args.lenskart.open("rb") as source_zip:
             digest = hashlib.file_digest(source_zip, "sha256").hexdigest()
-        folder = args.output or root / "output" / ("lenskart-" + digest[:12])
+        folder = root / "output" / ("lenskart-" + digest[:12])
         if not folder.exists():
             subprocess.run(
                 [
@@ -114,11 +101,18 @@ def main():
                 ],
                 check=True,
             )
-        sales = Orders(folder)
-        if sales.summary.get("archive_sha256") != digest or not sales.summary.get("stores"):
-            parser.error("Snapshot does not match this ZIP. Choose a fresh --output directory.")
-        serve(args.port, folder, None, Router(), sales)
-        return 0
+        args.orders = folder
+    # The default buyer ledger has a stable location so reviewer actions survive restarts.
+    # Explicit input/seed runs still use a fresh output directory.
+    if args.serve and not (args.resume or args.input or args.seed is not None or args.baseline):
+        args.input = root / "examples" / "procurement"
+        if not args.output and not args.ai_documents and not args.cloud:
+            saved = root / "output" / "procurement-demo"
+            if (saved / "audit.json").is_file():
+                args.resume = saved
+                args.input = None
+            else:
+                args.output = saved
     if args.seed is None:
         args.seed = 42
     orders = None
@@ -129,6 +123,10 @@ def main():
             orders = Orders(args.orders)
         except (duckdb.Error, KeyError, OSError, ValueError) as exc:
             parser.error(f"Cannot open the published order close: {exc}")
+        if args.lenskart and orders.summary.get("archive_sha256") != digest:
+            parser.error("The published snapshot does not match the ZIP. Rebuild the snapshot.")
+        if not orders.summary.get("stores"):
+            parser.error("This older snapshot lacks store data. Rebuild from the Lenskart ZIP.")
     if args.baseline and args.input:
         parser.error("Select --baseline or --input")
     os.umask(0o077)

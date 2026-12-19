@@ -149,9 +149,13 @@ def rehearse(directory, aws_run=None):
     if aws_run:
         run("--verify-audit", aws_run)
         check_aws(aws_run)
+        # The generator evolves. Compare providers on the identical archived source records.
+        reference = directory / "aws-input-replay"
+        run("--input", aws_run / "synthetic", "--output", reference)
+        run("--verify-audit", reference)
         if (
-            list(decisions(aws_run)) != list(decisions(first))
-            or (aws_run / "close.json").read_bytes() != (first / "close.json").read_bytes()
+            list(decisions(aws_run)) != list(decisions(reference))
+            or (aws_run / "close.json").read_bytes() != (reference / "close.json").read_bytes()
         ):
             raise SystemExit("AWS decision or close drift from offline demo")
         print("AWS and local decisions and close journals match.")

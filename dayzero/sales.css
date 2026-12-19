@@ -188,3 +188,282 @@ dialog {
     flex-basis: 100%;
   }
 }
+
+.orderActions {
+  display: flex;
+  gap: 8px;
+  margin: 12px 0 4px;
+  flex-wrap: wrap;
+}
+#sales-detail .orderActions button {
+  padding: 0 12px;
+  height: 37px;
+  font-size: 13px;
+}
+#sales-detail > .link {
+  display: flex;
+}
+#sales-detail h3 + h3,
+#sales-detail > p {
+  margin: 6px 0;
+}
+#sales-detail .note {
+  margin: 8px 0;
+}
+#sales-detail .note p {
+  font-size: 13px;
+}
+.sheet tr.selected td {
+  background: var(--tint);
+}
+.sheet tr.selected td:first-child {
+  box-shadow: inset 3px 0 var(--accent);
+}
+#messages .link {
+  display: flex;
+  font-size: 13px;
+}
+.traceTop .group,
+.traceExtra .controls {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.tracePane,
+.flowText {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.traceExtra .trail > .link {
+  margin-right: 12px;
+}
+.tracePane .flowCard strong {
+  font-size: 15px;
+}
+.tracePane .branches .flowCard {
+  height: 100%;
+}
+#sales-scope {
+  max-width: 180px;
+}
+.expanded #guideDock {
+  display: none;
+}
+#sales-metrics .metric b {
+  font-size: clamp(22px, 2.1vw, 31px);
+}
+#sales-metrics .spark {
+  width: 31%;
+}
+@media (max-width: 1150px) {
+  #sales-metrics .spark {
+    width: 25%;
+    right: 10px;
+  }
+}
+@media (max-width: 600px) {
+  #sales-scope {
+    max-width: 125px;
+  }
+  #sales-explorer .bar {
+    padding: 0 10px;
+  }
+  #sales-explorer h2 {
+    font-size: 15px;
+  }
+  #sales-metrics .spark {
+    display: none;
+  }
+  .traceTop .group {
+    gap: 7px;
+  }
+  .traceTop {
+    padding: 12px;
+  }
+  .trace .link {
+    font-size: 12px;
+  }
+}
+
+#workspace > .link {
+  margin: 0 16px 12px 0;
+  background: transparent;
+}
+#messages .link {
+  background: transparent;
+}
+
+/* Shared close navigation and overview */
+#workflows {
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--paper);
+}
+#workflows button {
+  padding: 0 16px;
+  height: 36px;
+  background: transparent;
+  border-radius: 9px;
+  color: var(--muted);
+}
+#workflows [aria-pressed='true'] {
+  background: white;
+  color: var(--accent);
+  box-shadow: 0 1px 4px #191d3321;
+}
+#buyerCode {
+  color: var(--accent);
+  background: var(--tint);
+  border-radius: 5px;
+  font-size: 11px;
+  padding: 2px 6px;
+}
+header #sectionNav {
+  height: 44px;
+  padding: 0;
+  border-top: 1px solid var(--border);
+}
+#sectionNav nav {
+  width: auto;
+  justify-content: flex-start;
+  gap: 24px;
+}
+.buyerSummary {
+  padding: 18px 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.buyerSummary h2 .icon,
+.orderSummary h2 .icon {
+  color: var(--accent);
+}
+.buyerStat {
+  display: grid;
+  text-align: left;
+  height: auto;
+  gap: 0;
+  padding: 4px 12px;
+}
+.buyerStat b {
+  font-size: 22px;
+}
+.buyerStat span {
+  color: var(--muted);
+  font-size: 13px;
+}
+.buyerStat:hover {
+  background: var(--paper);
+}
+.orderSummary {
+  margin: 19px 0 10px;
+}
+.orderSummary .link {
+  background: transparent;
+}
+#messages button:disabled {
+  opacity: 0.64;
+  cursor: default;
+}
+@media (max-width: 960px) {
+  #workflows button {
+    padding: 0 10px;
+    font-size: 13px;
+  }
+  #workflows button .icon {
+    display: none;
+  }
+  .buyerSummary {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+  }
+  .buyerSummary > div {
+    grid-column: 1 / 4;
+    grid-row: 1;
+  }
+  .buyerSummary > .outline {
+    grid-column: 4;
+    grid-row: 1;
+  }
+  .buyerStat {
+    padding: 2px 0;
+  }
+}
+@media (max-width: 760px) {
+  header .wrap.flex {
+    height: auto;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 12px 0;
+  }
+  #workflows {
+    order: 3;
+    width: 100%;
+  }
+  #workflows button {
+    flex: 1;
+    height: 32px;
+    padding: 0 5px;
+    gap: 5px;
+  }
+  #sectionNav nav {
+    display: flex;
+    height: 100%;
+    gap: 2px;
+    padding: 0;
+    justify-content: space-between;
+    flex-wrap: nowrap;
+    overflow: auto;
+  }
+  #sectionNav nav button {
+    height: 100%;
+    font-size: clamp(11px, 3.15vw, 13px);
+    padding: 0 1px;
+    flex-shrink: 0;
+  }
+  #sectionNav nav .icon {
+    display: none;
+  }
+  .buyerSummary {
+    padding: 14px 16px;
+    gap: 9px;
+  }
+  .buyerSummary h2 {
+    font-size: 15px;
+  }
+  .buyerSummary p {
+    font-size: 12px;
+  }
+  .buyerStat span {
+    font-size: 12px;
+    white-space: normal;
+  }
+  .buyerStat {
+    align-self: start;
+  }
+  .buyerSummary > .outline {
+    font-size: 13px;
+    padding: 0 9px;
+  }
+  .buyerSummary > .outline .icon {
+    display: none;
+  }
+}
+@media (max-width: 480px) {
+  .buyerSummary > div {
+    grid-column: 1 / -1;
+  }
+  .buyerSummary > .outline {
+    grid-column: 1 / -1;
+    grid-row: 3;
+  }
+  #buyerCode {
+    padding: 1px 2px;
+  }
+  #workflows button {
+    font-size: 12px;
+  }
+}

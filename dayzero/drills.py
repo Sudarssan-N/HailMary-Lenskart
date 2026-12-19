@@ -33,6 +33,13 @@ def _restore(db, output, invoice_id):
     # document findings. Never import the completed ledger or its decision edges.
     for table in ("vendors", "invoices", "history", "policy", "registrations", "intake"):
         db.execute(f"INSERT INTO main.{table} SELECT * FROM batch.{table}")
+    if db.execute("SELECT 1 FROM batch.sqlite_master WHERE name='commitments'").fetchone():
+        db.execute("INSERT INTO main.requisitions SELECT * FROM batch.requisitions")
+        db.execute(
+            """INSERT INTO main.commitments SELECT c.* FROM batch.commitments c
+                      JOIN batch.invoices i ON i.id=c.invoice_id WHERE i.position<?""",
+            (position,),
+        )
     db.execute("""INSERT INTO main.context_edges SELECT * FROM batch.context_edges
                    WHERE relation NOT IN ('paid','decision','allocated','flag')""")
     for ref in dict.fromkeys(ref for line in inv.lines for ref in line.references):
@@ -89,7 +96,7 @@ def drill(output, invoice_id, scenario):
         before = perf_counter_ns()
         result = guard.decide(invoice_id, proposal="PAY")
         elapsed = (perf_counter_ns() - before) / 1e6
-        verified = verify_ledger(db, guard.head, StringIO(result.model_dump_json()))
+        verified = verify_ledger(db, guard.head, StringIO(result.model_dump_json()), drill=True)
         payments = db.execute("SELECT count(*) FROM simulated_payments").fetchone()[0]
         allocated = db.execute("SELECT count(*) FROM line_allocations").fetchone()[0]
         passed = (

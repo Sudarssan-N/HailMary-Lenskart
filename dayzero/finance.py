@@ -4,6 +4,7 @@ import json
 import sqlite3
 from contextlib import closing
 from typing import Literal
+from uuid import uuid4
 
 from pydantic import Field
 
@@ -14,8 +15,13 @@ from dayzero.models import Record, Text
 class Review(Record):
     head: Text
     reviewer: str = Field(min_length=1, max_length=60, pattern=r"^\S(?:.*\S)?$")
-    action: Literal["confirm", "escalate", "sign"]
+    action: Literal["confirm", "escalate", "sign", "confirm_group", "false_positive", "retract"]
     invoice_id: Text | None = None
+    reason: Text | None = None
+    explanation: str | None = Field(default=None, max_length=500)
+    route: Literal["treasury", "correction", "amendment"] | None = None
+    invoice_ids: list[Text] | None = Field(default=None, min_length=1, max_length=1000)
+    disposition: Literal["ASK", "HOLD", "EXCEPTION"] | None = None
 
 
 class Drill(Record):
@@ -29,30 +35,41 @@ class Finance:
     def __init__(self, output, orders=None):
         self.output = output
         self.order_review = orders is not None
+        self.exceptions = {}
+        self.reasons = {}
+        self.groups = {}
         if orders:
             # Store only local acknowledgement events. The published close remains read-only.
             self.head = orders.summary["archive_sha256"]
             with orders.connect() as db:
-                self.exceptions = dict(
-                    db.execute(
-                        "SELECT order_id,status FROM orders WHERE status='EXCEPTION'"
-                    ).fetchall()
-                )
+                for oid, errors, gaps, store, due in db.execute(
+                    "SELECT order_id,errors,gaps,store,due FROM orders WHERE status='EXCEPTION'"
+                ).fetchall():
+                    self._index(oid, "EXCEPTION", errors.split("|"), store, due, bool(gaps))
             self.path = output / "order-reviews.sqlite"
         else:
             self.head = json.loads((output / "audit.json").read_text())["head"]
-            with (output / "decisions.jsonl").open() as source:
-                self.exceptions = {
-                    d["invoice_id"]: d["decision"]
-                    for d in map(json.loads, source)
-                    if d["decision"] != "PAY"
-                }
+            uri = (output / "sandbox.sqlite").resolve().as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(uri, uri=True)) as db:
+                for oid, body, buyer, amount in db.execute(
+                    """SELECT invoice_id,d.body,json_extract(i.body,'$.entity_id'),
+                       json_extract(i.body,'$.gross_paise') FROM decisions d
+                       JOIN invoices i ON i.id=d.invoice_id
+                       WHERE json_extract(d.body,'$.decision')!='PAY'"""
+                ):
+                    d = json.loads(body)
+                    self._index(oid, d["decision"], d["reasons"], buyer, amount)
             self.path = output / "finance.sqlite"
         with closing(sqlite3.connect(self.path)) as db:
             db.executescript("""
             CREATE TABLE IF NOT EXISTS reviews (
                 head TEXT NOT NULL, invoice_id TEXT, action TEXT NOT NULL,
                 reviewer TEXT NOT NULL, recorded TEXT DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE IF NOT EXISTS feedback (
+                head TEXT NOT NULL, invoice_id TEXT NOT NULL, reason TEXT NOT NULL,
+                action TEXT NOT NULL, reviewer TEXT NOT NULL, explanation TEXT NOT NULL,
+                recorded TEXT DEFAULT CURRENT_TIMESTAMP
             );
             CREATE TABLE IF NOT EXISTS attempts (
                 head TEXT NOT NULL, invoice_id TEXT NOT NULL, scenario TEXT NOT NULL,
@@ -65,6 +82,20 @@ class Finance:
             );
             """)
 
+            # Upgrade saved reviewer files without touching the payment sandbox.
+            fields = {r[1] for r in db.execute("PRAGMA table_info(reviews)")}
+            for name in ("reason", "group_id", "route"):
+                if name not in fields:
+                    db.execute(f"ALTER TABLE reviews ADD COLUMN {name} TEXT")
+
+    def _index(self, oid, decision, reasons, scope, amount, gaps=False):
+        self.exceptions[oid] = decision
+        codes = self.reasons[oid] = set(filter(None, reasons))
+        # Mixed findings and outstanding evidence need individual attention.
+        if len(codes) == 1 and not gaps:
+            key = (decision, next(iter(codes)))
+            self.groups.setdefault(key, {})[oid] = {"id": oid, "scope": scope, "amount": amount}
+
     def _state(self, db):
         db.row_factory = sqlite3.Row
         reviews = {}
@@ -74,6 +105,32 @@ class Finance:
                 signed = dict(event)
             else:
                 reviews[event["invoice_id"]] = dict(event)
+        feedback = [
+            dict(row)
+            for row in db.execute(
+                "SELECT * FROM feedback WHERE head=? ORDER BY rowid", (self.head,)
+            )
+        ]
+        flagged = set()
+        for event in feedback:
+            key = (event["invoice_id"], event["reason"])
+            if event["action"] == "false_positive":
+                flagged.add(key)
+            else:
+                flagged.discard(key)
+        disputed = {oid for oid, reason in flagged}
+        groups = [
+            {
+                "disposition": decision,
+                "reason": reason,
+                "members": [
+                    item
+                    for oid, item in members.items()
+                    if oid not in reviews and oid not in disputed
+                ],
+            }
+            for (decision, reason), members in self.groups.items()
+        ]
         cases = [
             dict(c)
             for c in db.execute(
@@ -83,6 +140,8 @@ class Finance:
         return {
             "head": self.head,
             "reviews": list(reviews.values()),
+            "feedback": feedback,
+            "groups": [g for g in groups if g["members"]],
             "signed": signed,
             "cases": cases,
         }
@@ -123,20 +182,81 @@ class Finance:
             state = self._state(db)
             if state["signed"]:
                 raise ValueError("This list is already signed.")
-            if request.action == "sign":
-                if (
-                    request.invoice_id is not None
-                    or not self.exceptions
-                    or len(state["reviews"]) != len(self.exceptions)
-                ):
-                    raise ValueError("Review every exception before signing.")
-            elif request.invoice_id not in self.exceptions:
-                raise ValueError("Only batch exceptions can be reviewed.")
-            db.execute(
-                "INSERT INTO reviews(head,invoice_id,action,reviewer) VALUES (?,?,?,?)",
-                (self.head, request.invoice_id, request.action, request.reviewer),
-            )
+            self._record(db, request, state)
             return self._state(db)
+
+    def _record(self, db, request, state):
+        action, oid = request.action, request.invoice_id
+        if action == "confirm_group":
+            ids = request.invoice_ids or []
+            group = next(
+                (
+                    g
+                    for g in state["groups"]
+                    if g["reason"] == request.reason and g["disposition"] == request.disposition
+                ),
+                None,
+            )
+            if (
+                oid is not None
+                or not group
+                or not ids
+                or len(ids) != len(set(ids))
+                or not set(ids) <= {item["id"] for item in group["members"]}
+                or request.route
+                or request.explanation is not None
+            ):
+                raise ValueError("Group changed or contains ineligible records. Reload and review.")
+            group_id = uuid4().hex
+            db.executemany(
+                """INSERT INTO reviews(head,invoice_id,action,reviewer,reason,group_id)
+                   VALUES (?,?,'confirm',?,?,?)""",
+                [(self.head, key, request.reviewer, request.reason, group_id) for key in ids],
+            )
+            return
+        if request.invoice_ids or request.disposition:
+            raise ValueError("Unexpected group fields.")
+        if action == "sign":
+            if (
+                oid is not None
+                or not self.exceptions
+                or {r["invoice_id"] for r in state["reviews"]} != self.exceptions.keys()
+            ):
+                raise ValueError("Review every exception before signing.")
+        elif oid not in self.exceptions:
+            raise ValueError("Only batch exceptions can be reviewed.")
+        if action in {"false_positive", "retract"}:
+            note = (request.explanation or "").strip()
+            if not note or request.reason not in self.reasons[oid] or request.route:
+                raise ValueError("Select a recorded finding and explain why.")
+            last = next(
+                (
+                    f
+                    for f in reversed(state["feedback"])
+                    if f["invoice_id"] == oid and f["reason"] == request.reason
+                ),
+                None,
+            )
+            if (action == "retract") != bool(last and last["action"] == "false_positive"):
+                raise ValueError("Feedback changed. Reload the list.")
+            db.execute(
+                """INSERT INTO feedback(head,invoice_id,reason,action,reviewer,explanation)
+                   VALUES (?,?,?,?,?,?)""",
+                (self.head, oid, request.reason, action, request.reviewer, note),
+            )
+            return
+        if request.explanation is not None or request.reason:
+            raise ValueError("Unexpected feedback fields.")
+        if request.route and (
+            action != "escalate"
+            or self.order_review
+            or (request.route == "amendment" and "PR_BUDGET_EXCEEDED" not in self.reasons[oid])
+        ):
+            raise ValueError("Invalid follow-up for this exception.")
+        db.execute(
+            "INSERT INTO reviews(head,invoice_id,action,reviewer,route) VALUES (?,?,?,?,?)",
+            (self.head, oid, action, request.reviewer, request.route),
+        )
 
     def replay(self):
         cases = self.state()["cases"]

@@ -11,7 +11,7 @@ from dayzero.graph import context_graph
 from dayzero.gstin import valid_gstin
 from dayzero.guard import audit_chain
 from dayzero.models import Decision, Finding, Payment
-from dayzero.policy import due_date, fraud_checks, tax_checks
+from dayzero.policy import due_date, fraud_checks, purchase_checks, tax_checks
 
 
 def rounded(value: Decimal) -> int:
@@ -80,6 +80,7 @@ def assess(s: Snapshot):
             "conserved flow",
             "Verify all order balances.",
         )
+    findings.extend(purchase_checks(s))
     findings.extend(fraud_checks(s))
     findings.extend(tax_checks(s))
     if not valid_gstin(inv.gstin):
@@ -185,6 +186,16 @@ class PaymentGuard:
                 payment.model_dump_json(),
             ),
         )
+        if s.requisition or s.invoice.receipt_id:
+            db.execute(
+                "INSERT INTO commitments VALUES (?,?,?,?)",
+                (
+                    invoice_id,
+                    s.requisition.pr_id if s.requisition else None,
+                    s.invoice.receipt_id,
+                    s.invoice.gross_paise,
+                ),
+            )
         used = {}
         for a in result.allocations:
             used[a.po_id] = used.get(a.po_id, s.balances[a.po_id].allocated) + a.qty

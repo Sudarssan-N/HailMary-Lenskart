@@ -1,5 +1,5 @@
 // All totals and drill-downs in this workspace come from one published ZIP snapshot.
-const get = (id) => document.getElementById(id);
+const get = (id) => document.getElementById('sales-' + id) || document.getElementById(id);
 const root = get('workspace');
 const title = (value) =>
   value ? value[0].toUpperCase() + value.slice(1).toLowerCase().replaceAll('_', ' ') : '—';
@@ -14,7 +14,7 @@ const resultLabels = {
   NET_ZERO: 'Net zero',
 };
 const headings = {
-  leadership: 'Lenskart overview',
+  leadership: 'Close overview',
   stores: 'Store matrix',
   orders: 'Sales invoices',
   settlements: 'Bank settlements',
@@ -26,30 +26,62 @@ let summary,
   stores,
   finance,
   batchHead,
-  reviewer = '',
   route,
   params,
   version = 0;
 const storeName = (code) => stores.get(code)?.store_name || code;
 const reviewFor = (id) => finance.reviews.find((r) => r.invoice_id === id);
-const reviewLabel = (id) => labels[reviewFor(id)?.action || 'open'];
+const reviewLabel = (id) =>
+  labels[reviewFor(id)?.action || 'open'] +
+  (openDisputes(finance, id).size ? ' · FP reported' : '');
 const owner = () => summary.owners.map((x) => x.legal_owner).join(', ');
-for (const el of document.querySelectorAll('[data-icon]')) el.prepend(icon(el.dataset.icon));
 function modal(heading) {
+  detachGuide();
+  get('modal').classList.remove('bill');
   get('modalTitle').textContent = heading;
   get('content').replaceChildren();
   get('modal').showModal();
   get('modal').scrollTop = 0;
   return get('content');
 }
-get('dismiss').onclick = () => get('modal').close();
+let lastOrderPage;
+function rememberSales(replace = false) {
+  const query = new URLSearchParams(params);
+  const hash = '#' + route + (query.size ? '?' + query : '');
+  if (route !== 'leadership') {
+    lastOrderPage = { route, params: { ...params } };
+    remember('orders/' + batchHead, hash);
+  }
+  if (location.hash !== hash) history[replace ? 'replaceState' : 'pushState'](null, '', hash);
+}
+function leave() {
+  ++version;
+  graph = null;
+  assistantOrder = null;
+  detachGuide();
+  document.body.classList.remove('expanded');
+  root.replaceChildren();
+}
+function resume() {
+  if (!lastOrderPage) {
+    const saved = remember('orders/' + batchHead) || '#orders';
+    const [page, query] = saved.slice(1).split('?');
+    if (orderPages.includes(page))
+      lastOrderPage = { route: page, params: Object.fromEntries(new URLSearchParams(query)) };
+  }
+  return open(lastOrderPage?.route || 'orders', lastOrderPage?.params);
+}
 function go(page, filters = {}) {
-  const args = new URLSearchParams(
-    Object.entries(filters).filter(([, v]) => v != null && v !== ''),
-  );
-  const hash = '#' + page + (args.size ? '?' + args : '');
-  if (location.hash !== hash) history.pushState(null, '', hash);
-  render();
+  return open(page, filters);
+}
+function open(page, filters = {}, restore = false) {
+  if (view !== 'sales') leaveTrace();
+  view = 'sales';
+  route = page;
+  params = Object.fromEntries(Object.entries(filters).filter(([, v]) => v != null && v !== ''));
+  if (page !== 'leadership' || !restore) rememberSales(restore);
+  setWorkspace(page === 'leadership' ? 'overview' : 'orders');
+  return render();
 }
 function selectFilter(box, label, options, key) {
   const sel = choice(box, label, options, params[key] || '');
@@ -57,6 +89,7 @@ function selectFilter(box, label, options, key) {
     go(route, {
       ...params,
       [key]: sel.value,
+      selected: '',
       page: 0,
       ...(key === 'month' ? { business_date: '' } : {}),
     });
@@ -128,6 +161,7 @@ function storeMatrix() {
   const { card, count, filters } = toolsCard('Stores & franchises');
   const search = field(filters, 'Find a store', 'Store, code, city or region');
   search.type = 'search';
+  search.value = params.store || '';
   const mode = choice(filters, 'Ownership', {
     '': 'All stores',
     COCO: 'Company owned',
@@ -159,6 +193,10 @@ function storeMatrix() {
 }
 function leadership() {
   const t = summary.totals;
+  procurementOverview(root);
+  const section = add(root, 'div', '', 'flex orderSummary');
+  add(section, 'h2', 'Order close · ' + owner()).prepend(icon('landmark'));
+  button(section, 'Review orders', resume, 'link', 'arrow-right');
   const tiles = add(root, 'div', '', 'consoleTiles');
   tile(
     tiles,
@@ -196,6 +234,7 @@ function leadership() {
     'triangle-alert',
     () => go('finance'),
   );
+  sampleCard(root, summary.source_sample, (id) => go('orders', { search: id }));
   const board = add(root, 'div', '', 'dashboard');
   const months = panel(board, 'Monthly close', 'Sales invoices', () => go('orders'));
   add(months, 'p', 'Select a month to inspect its orders at the snapshot date.');
@@ -252,8 +291,8 @@ function leadership() {
   ]);
   add(reviews, 'p', fmt(finance.reviews.length - n) + ' confirmed · ' + fmt(n) + ' escalated');
   const usage = panel(activity, 'Processing & AI', 'Source files', source);
-  add(usage, 'h3', '0 tokens · $0');
-  add(usage, 'p', 'Local SQL checks used no model calls. The ZIP contains no AI billing history.');
+  usage.id = 'sales-usage';
+  displayUsage(usage);
   add(
     usage,
     'p',
@@ -339,6 +378,24 @@ function reviewStrip() {
       ? 'Signed by ' + finance.signed.reviewer + ' · ' + finance.signed.recorded + ' UTC'
       : 'Confirm or escalate each discrepancy to sign off the list. Reviews are local and leave the sales and bank records unchanged.',
   );
+  const supported = ['store', 'reason', 'page', 'review', 'selected', 'from'];
+  if (
+    Object.keys(params).every((k) => supported.includes(k)) &&
+    (!params.review || params.review === 'open')
+  )
+    confirmGroups(
+      strip,
+      finance,
+      (m, g) =>
+        (!params.store || params.store === m.scope) &&
+        (!params.reason || params.reason === g.reason),
+      (key) => orderReasons[key] || title(key),
+      (updated) => {
+        Object.assign(finance, updated);
+        render(false);
+      },
+      'orders/reviews',
+    );
   if (!finance.signed)
     button(
       strip,
@@ -348,8 +405,9 @@ function reviewStrip() {
       'check',
     ).disabled = !total || n !== total;
 }
-function reviewControls(box, id) {
+function reviewControls(box, id, codes = []) {
   if (id) {
+    feedbackControls(box, finance, id, codes, (code) => orderReasons[code] || title(code), submit);
     const record = reviewFor(id);
     if (record)
       add(
@@ -369,16 +427,18 @@ function reviewControls(box, id) {
   name.value = reviewer;
   name.maxLength = 60;
   const feedback = add(box, 'p', '', 'error');
-  async function submit(action) {
+  async function submit(action, fields = {}) {
     reviewer = name.value.trim();
     if (!reviewer) {
       feedback.textContent = 'Enter a reviewer name.';
+      name.focus();
       return;
     }
-    const buttons = line.querySelectorAll('button');
+    const buttons = box.querySelectorAll('button');
     buttons.forEach((b) => (b.disabled = true));
     try {
-      finance = await api('reviews', { invoice_id: id, action, reviewer });
+      await api('orders/reviews', { invoice_id: id, action, reviewer, ...fields }, batchHead);
+      finance = await api('orders/finance');
       if (line.isConnected) get('modal').close();
       render(false);
     } catch (e) {
@@ -415,7 +475,8 @@ function scopedStore(s) {
 }
 function renderOrder(body, o) {
   const tr = add(body, 'tr', '');
-  tr.onclick = () => orderDialog(o.order_id);
+  tr.dataset.order = o.order_id;
+  tr.onclick = () => selectOrder(graph.data.items.indexOf(o), true, true);
   const cell = add(tr, 'td', '');
   button(cell, o.order_id, null);
   for (const invoice of o.invoices?.split(';') || []) add(cell, 'small', invoice);
@@ -429,7 +490,7 @@ function renderOrder(body, o) {
 }
 function renderBatch(body, b) {
   const tr = add(body, 'tr', '');
-  tr.onclick = () => go('orders', { batch: b.batch });
+  tr.onclick = () => go('orders', { batch: b.batch, from: params.from });
   const cell = add(tr, 'td', '');
   button(cell, b.batch, null).title = b.batch;
   add(cell, 'small', storeName(b.provider));
@@ -469,6 +530,12 @@ async function queue(ticket) {
   const banking = route === 'settlements',
     review = route === 'finance';
   if (banking) settlementSummary();
+
+  if (review && (params.store || params.channel)) {
+    button(root, 'All finance exceptions', () => go('finance'), 'link', 'clipboard-list');
+  }
+  if (banking && params.batch)
+    button(root, 'All settlements', () => go('settlements'), 'link', 'landmark');
   if (stores.has(params.store)) scopedStore(stores.get(params.store));
   if (review) reviewStrip();
   if (!banking && params.batch) {
@@ -501,6 +568,8 @@ async function queue(ticket) {
       );
     }
   }
+  const trends = route === 'orders' ? add(root, 'div', '') : null;
+  const slot = !banking ? add(root, 'div', 'Loading relationship map…') : null;
   const { card, count, filters } = toolsCard(
     banking ? 'Batches' : review ? 'Exceptions' : 'Orders',
   );
@@ -622,9 +691,17 @@ async function queue(ticket) {
   const hint = add(bottom, 'span', 'Loading…');
   const pages = add(bottom, 'div', '', 'group');
   const args = new URLSearchParams(params);
+  args.delete('selected');
+  args.delete('from');
   if (banking) args.set('view', 'settlements');
   if (review) args.set('status', 'EXCEPTION');
-  const data = await api('orders?' + args);
+  const scope = new URLSearchParams(args);
+  scope.delete('status');
+  scope.delete('page');
+  const [data, series] = await Promise.all([
+    api('orders?' + args),
+    trends && scope.size ? api('orders?view=trend&' + scope) : daily,
+  ]);
   if (ticket !== version) return;
   count.textContent = fmt(data.total);
   if (!data.items.length)
@@ -634,160 +711,142 @@ async function queue(ticket) {
       'No matches. Reset filters or check the full reference.',
     ).colSpan = headers.length;
   for (const row of data.items) (banking ? renderBatch : renderOrder)(body, row);
+  if (trends) metrics(trends, series);
+  if (slot) {
+    if (data.items.length) await mountExplorer(slot, data);
+    else slot.remove();
+    if (ticket !== version) return;
+  }
   const page = Number(params.page || 0);
   hint.textContent = banking
     ? 'Open a batch to see all orders behind that bank entry.'
     : 'Open an order to trace its invoice, payment and settlement evidence.';
   pageButtons(pages, page, Math.ceil(data.total / data.size), (n) =>
-    go(route, { ...params, page: n }),
+    go(route, { ...params, selected: '', page: n }),
   );
 }
-async function orderDialog(id) {
-  const box = modal('Order ' + id);
-  const section = add(box, 'div', 'Loading…');
-  try {
-    const d = await api('orders?detail=' + encodeURIComponent(id));
-    if (!section.isConnected) return;
-    const o = d.order;
-    section.replaceChildren();
-    const header = add(section, 'div', '', 'flex');
-    button(header, storeName(o.store), () => go('orders', { store: o.store }), 'link', 'store');
-    statusBadge(header, o.status);
-    add(
-      section,
-      'p',
-      [date(o.business_date), o.store, o.channel, title(o.evidence_type)].join(' · '),
-    );
-    if (findings(o)) note(section, findings(o), '', statusTone[o.status]);
-    const trail = add(section, 'div', '', 'trail');
-    const sales = add(trail, 'section', '');
-    add(sales, 'h3', '1. ERP sales invoice');
-    for (const invoice of o.invoices.split(';')) {
-      const lines = d.lines.filter((x) => x.invoice_no === invoice);
-      add(sales, 'p', invoice + ' · ' + lines[0].remark + ' · ' + lines[0].company);
-      for (const line of lines)
-        pair(sales, line.product_name + ' · ' + line.brand, amount(line.gross));
-    }
-    pair(sales, 'Shipping / store credit', amount(o.shipping) + ' / ' + amount(o.store_credit));
+function evidence(section, d) {
+  const o = d.order;
+  const trail = add(section, 'div', '', 'trail');
+  const sales = add(trail, 'section', '');
+  add(sales, 'h3', '1. ERP sales invoice');
+  for (const invoice of o.invoices.split(';')) {
+    const lines = d.lines.filter((x) => x.invoice_no === invoice);
+    add(sales, 'p', invoice + ' · ' + lines[0].remark + ' · ' + lines[0].company);
+    for (const line of lines)
+      pair(sales, line.product_name + ' · ' + line.brand, amount(line.gross));
+  }
+  pair(sales, 'Shipping / store credit', amount(o.shipping) + ' / ' + amount(o.store_credit));
+  comparison(
+    sales,
+    ['Invoice amount due', amount(o.due)],
+    ['Order system total', amount(o.oms_total)],
+  );
+  pair(
+    sales,
+    'Net sales / verified cost',
+    amount(o.revenue) + ' / ' + (o.verified_cost == null ? 'Unverified' : amount(o.verified_cost)),
+  );
+  add(sales, 'small', d.lines.find((line) => line.remark === 'Sale')?.evidence || '');
+  const payment = add(trail, 'section', '');
+  add(payment, 'h3', '2. Payments & refunds');
+  pair(payment, 'Recorded payment', amount(o.paid));
+  for (const leg of d.legs) {
+    add(payment, 'h3', storeName(leg.provider) + ' · ' + title(leg.leg));
     comparison(
-      sales,
-      ['Invoice amount due', amount(o.due)],
-      ['Order system total', amount(o.oms_total)],
+      payment,
+      ['Expected', amount(leg.expected_amount)],
+      ['Observed', amount(leg.observed_amount)],
     );
+    if (leg.expected_amount != null && leg.observed_amount != null)
+      pair(payment, 'Observed less expected', amount(leg.observed_amount - leg.expected_amount));
+    pair(payment, 'Reported net', amount(leg.net));
+    add(payment, 'small', leg.evidence || 'Evidence pending');
+  }
+  for (const r of d.refunds) {
     pair(
-      sales,
-      'Net sales / verified cost',
-      amount(o.revenue) +
-        ' / ' +
-        (o.verified_cost == null ? 'Unverified' : amount(o.verified_cost)),
+      payment,
+      r.refund_event_type ? title(r.refund_event_type) : 'Refund pending',
+      amount(r.requested),
     );
-    add(sales, 'small', d.lines.find((line) => line.remark === 'Sale')?.evidence || '');
-    const payment = add(trail, 'section', '');
-    add(payment, 'h3', '2. Payments & refunds');
-    pair(payment, 'Recorded payment', amount(o.paid));
-    for (const leg of d.legs) {
-      add(payment, 'h3', storeName(leg.provider) + ' · ' + title(leg.leg));
-      comparison(
-        payment,
-        ['Expected', amount(leg.expected_amount)],
-        ['Observed', amount(leg.observed_amount)],
-      );
-      if (leg.expected_amount != null && leg.observed_amount != null)
-        pair(payment, 'Observed less expected', amount(leg.observed_amount - leg.expected_amount));
-      pair(payment, 'Reported net', amount(leg.net));
-      add(payment, 'small', leg.evidence || 'Evidence pending');
-    }
-    for (const r of d.refunds) {
-      pair(
-        payment,
-        r.refund_event_type ? title(r.refund_event_type) : 'Refund pending',
-        amount(r.requested),
-      );
-      if (findings(r)) add(payment, 'p', findings(r));
-    }
-    for (const insurance of d.insurance) {
-      pair(payment, insurance.vendor + ' · terms estimate', amount(insurance.terms_estimate));
-      add(payment, 'small', insurance.policy_source || insurance.evidence);
-    }
-    for (const w of d.wallet_checks) {
-      for (const k of [
-        'jit',
-        'bulk_debit',
-        'collection',
-        'reimbursement',
-        'customer_return',
-        'margin_estimate',
-      ])
-        if (w[k] != null) pair(payment, title(k), amount(w[k]));
-    }
-    const bank = add(trail, 'section', '');
-    add(bank, 'h3', '3. Settlement & bank');
-    if (!d.settlements.length)
+    if (findings(r)) add(payment, 'p', findings(r));
+  }
+  for (const insurance of d.insurance) {
+    pair(payment, insurance.vendor + ' · terms estimate', amount(insurance.terms_estimate));
+    add(payment, 'small', insurance.policy_source || insurance.evidence);
+  }
+  for (const w of d.wallet_checks) {
+    for (const k of [
+      'jit',
+      'bulk_debit',
+      'collection',
+      'reimbursement',
+      'customer_return',
+      'margin_estimate',
+    ])
+      if (w[k] != null) pair(payment, title(k), amount(w[k]));
+  }
+  const bank = add(trail, 'section', '');
+  add(bank, 'h3', '3. Settlement & bank');
+  if (!d.settlements.length)
+    add(
+      bank,
+      'p',
+      {
+        INTERNAL_BULK: 'Internal bulk order. No external payment expected.',
+        FRANCHISE_WALLET: 'Franchise wallet settlement. See the wallet records below.',
+        RTO: 'Returned to origin.',
+        ZERO_VALUE: 'Zero-value sale.',
+      }[o.evidence_type] || 'No settlement batch linked.',
+    );
+  for (const b of d.settlements) {
+    button(
+      bank,
+      b.batch + ' · ' + fmt(b.orders) + ' orders',
+      () => go('orders', { batch: b.batch }),
+      'link',
+      'landmark',
+    );
+    statusBadge(bank, b.result);
+    comparison(
+      bank,
+      ['Expected batch net', amount(b.expected_net)],
+      ['Bank entry', amount(b.bank_net)],
+    );
+    pair(bank, 'Batch difference', amount(b.difference));
+    if (b.orders > 1)
       add(
         bank,
         'p',
-        {
-          INTERNAL_BULK: 'Internal bulk order. No external payment expected.',
-          FRANCHISE_WALLET: 'Franchise wallet settlement. See the wallet records below.',
-          RTO: 'Returned to origin.',
-          ZERO_VALUE: 'Zero-value sale.',
-        }[o.evidence_type] || 'No settlement batch linked.',
+        'This amount covers the shared batch. A difference cannot be assigned to this order alone.',
       );
-    for (const b of d.settlements) {
-      button(
-        bank,
-        b.batch + ' · ' + fmt(b.orders) + ' orders',
-        () => go('orders', { batch: b.batch }),
-        'link',
-        'landmark',
-      );
-      statusBadge(bank, b.result);
-      comparison(
-        bank,
-        ['Expected batch net', amount(b.expected_net)],
-        ['Bank entry', amount(b.bank_net)],
-      );
-      pair(bank, 'Batch difference', amount(b.difference));
-      if (b.orders > 1)
-        add(
-          bank,
-          'p',
-          'This amount covers the shared batch. A difference cannot be assigned to this order alone.',
-        );
-      add(bank, 'small', b.bank_sources || 'No bank entry');
-    }
-    if (o.status === 'EXCEPTION') {
-      const review = add(trail, 'section', '');
-      add(review, 'h3', '4. Finance review');
-      add(review, 'p', 'Local acknowledgement only. The order remains an exception.');
-      reviewControls(review, id);
-      button(
-        review,
-        'Store exception queue',
-        () => go('finance', { store: o.store }),
-        'link',
-        'clipboard-list',
-      );
-    }
-    disclosure(section, 'Source records · amounts in paise', d);
-  } catch (e) {
-    section.textContent = e.message;
+    add(bank, 'small', b.bank_sources || 'No bank entry');
   }
+  disclosure(section, 'Source records · amounts in paise', d);
+}
+function financeActions(review, o) {
+  const id = o.order_id;
+  add(review, 'h3', '4. Finance review');
+  add(review, 'p', 'Local acknowledgement only. The order remains an exception.');
+  reviewControls(review, id, o.errors.split('|'));
+  button(
+    review,
+    'Store exception queue',
+    () => go('finance', { store: o.store }),
+    'link',
+    'clipboard-list',
+  );
+  button(review, 'All exceptions & sign-off', () => go('finance'), 'link', 'shield-check');
 }
 async function render(scroll = true) {
+  if (view !== 'sales') return;
   const ticket = ++version;
+  graph = null;
+  assistantOrder = null;
+  document.body.classList.remove('expanded');
+  detachGuide();
   if (get('modal').open) get('modal').close();
-  const [key, query] = location.hash.slice(1).split('?');
-  route = Object.hasOwn(headings, key)
-    ? key
-    : key === 'close'
-      ? 'stores'
-      : key === 'review'
-        ? 'orders'
-        : 'leadership';
-  params = Object.fromEntries(new URLSearchParams(query));
-  if (key !== route || params.company) params = {};
-  for (const b of document.querySelectorAll('nav button'))
+  for (const b of document.querySelectorAll('#salesNav button'))
     b.setAttribute('aria-current', b.dataset.page === route ? 'page' : 'false');
   get('heading').textContent = headings[route];
   document.title = headings[route] + ' · Day Zero';
@@ -813,9 +872,26 @@ async function render(scroll = true) {
   root.replaceChildren();
   if (scroll) window.scrollTo(0, 0);
   try {
+    if (params.from && /^\d+$/.test(params.from))
+      button(
+        root,
+        'Back to order ' + params.from,
+        () => go('orders', { search: params.from }),
+        'link',
+        'receipt-text',
+      );
+    if (params.search)
+      button(
+        root,
+        route === 'finance' ? 'Clear order filter' : 'Clear search',
+        () => go(route, { ...params, selected: '', page: '', search: '' }),
+        'link',
+        'x',
+      );
     if (route === 'leadership') leadership();
     else if (route === 'stores') storeMatrix();
     else await queue(ticket);
+    if (version === ticket && !get('conversation').hidden) suggest();
   } catch (e) {
     if (ticket === version) note(root, 'Could not load records', e.message, 'HOLD');
   }
@@ -826,11 +902,21 @@ async function start() {
   daily = snapshot.daily;
   stores = new Map(summary.stores.map((s) => [s.store, s]));
   batchHead = summary.archive_sha256;
-  finance = await api('finance');
+  finance = await api('orders/finance');
+  orderData = snapshot;
   if (finance.head !== batchHead) throw Error('The sales snapshot changed. Reload this page.');
-  for (const b of document.querySelectorAll('nav button'))
+  for (const b of document.querySelectorAll('#salesNav button'))
     b.onclick = () => {
       const target = b.dataset.page;
+      const d = graph?.detail;
+      if (target === 'orders' && route === 'finance' && d)
+        return go('orders', { search: d.order.order_id });
+      if (target === 'orders' && route === 'settlements' && params.batch)
+        return go('orders', { batch: params.batch, from: params.from });
+      if (target === 'settlements' && d?.settlements.length === 1)
+        return go(target, { batch: d.settlements[0].batch, from: d.order.order_id });
+      if (target === 'finance' && route === 'orders' && d?.order.status === 'EXCEPTION')
+        return go(target, { search: d.order.order_id });
       go(
         target,
         params.store && ['finance', 'orders'].includes(target) ? { store: params.store } : {},
@@ -838,14 +924,19 @@ async function start() {
     };
   get('lookup').onsubmit = (e) => {
     e.preventDefault();
-    go('orders', { search: get('term').value.trim().toUpperCase() });
+    const term = get('term').value.trim();
+    const match = resolveQuery(term, company);
+    if (match.matches || /^(?:bill|pr|po|grn|v)-/i.test(term)) return ask(term, true);
+    go('orders', { search: term.toUpperCase() });
   };
   get('source').onclick = source;
-  window.addEventListener('hashchange', () => render());
+  get('modal').addEventListener('close', () => {
+    if (!get('modal').open) detachGuide();
+  });
   window.addEventListener('focus', async () => {
-    if (get('modal').open) return;
+    if (get('modal').open || view !== 'sales') return;
     try {
-      const state = await api('finance');
+      const state = await api('orders/finance');
       if (state.head === batchHead && JSON.stringify(state) !== JSON.stringify(finance)) {
         finance = state;
         render(false);
@@ -854,6 +945,4 @@ async function start() {
       /* Keep the loaded snapshot visible while the server reconnects. */
     }
   });
-  render();
 }
-start().catch((e) => (root.textContent = e.message));
